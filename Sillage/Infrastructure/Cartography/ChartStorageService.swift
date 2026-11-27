@@ -28,7 +28,9 @@ public enum ChartStorageError: Error, LocalizedError, Sendable {
   }
 }
 
-public actor ChartStorageService {
+public actor ChartStorageService: ChartStorageServiceProtocol {
+  private static let unencryptedSQLiteMagicHeader = Data("SQLite format 3\0".utf8)
+
   public init() {}
 
   private func resolveChartsDirectory(fileManager: FileManager = .default) throws -> (documents: URL, charts: URL) {
@@ -128,7 +130,7 @@ public actor ChartStorageService {
       guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
       let header = (try? handle.read(upToCount: 16)) ?? Data()
       try? handle.close()
-      guard header == Data("SQLite format 3\0".utf8) else { return nil }
+      guard header == Self.unencryptedSQLiteMagicHeader else { return nil }
       
       var fileSizeMeasurement: Measurement<UnitInformationStorage>? = nil
       
@@ -204,5 +206,45 @@ public actor ChartStorageService {
         }
       }
     }
+  }
+
+  /// Resolves a previously saved `.mbtiles` file name by validating its unencrypted SQLite header
+  /// off the `@MainActor`, falling back to a bundled `.mbtiles` resource when present.
+  public func resolveSavedMBTilesURL(named fileName: String) async -> URL? {
+    let fileManager = FileManager.default
+    if let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+      let chartURL = documentsDirectory
+        .appendingPathComponent("Charts")
+        .appendingPathComponent(fileName)
+        .appendingPathExtension("mbtiles")
+
+      if isValidUnencryptedSQLiteFile(at: chartURL, fileManager: fileManager) {
+        return chartURL
+      }
+    }
+
+    if let bundleURL = Bundle.main.url(forResource: fileName, withExtension: "mbtiles"),
+       isValidUnencryptedSQLiteFile(at: bundleURL, fileManager: fileManager) {
+      return bundleURL
+    }
+
+    return nil
+  }
+
+  /// Extracts `MBTilesMetadata` on the storage actor so SQLite queries never block `@MainActor`.
+  public func extractMetadata(from url: URL) async -> MBTilesMetadata {
+    MBTilesHelper.extractMetadata(from: url)
+  }
+
+  private func isValidUnencryptedSQLiteFile(at url: URL, fileManager: FileManager) -> Bool {
+    guard fileManager.fileExists(atPath: url.path),
+          let handle = try? FileHandle(forReadingFrom: url) else {
+      return false
+    }
+    defer { try? handle.close() }
+    guard let header = try? handle.read(upToCount: 16) else {
+      return false
+    }
+    return header == Self.unencryptedSQLiteMagicHeader
   }
 }

@@ -14,7 +14,8 @@ import OSLog
 @MainActor
 struct OfflineChartDetailView: View {
   @State private var viewModel: OfflineChartDetailViewModel
-  @Environment(ChartViewModel.self) private var chartViewModel
+  @Environment(ChartCatalogService.self) private var chartCatalogService
+  @Environment(GeoGarageSessionService.self) private var geoGarageSessionService
   @Environment(OfflineSelectionViewModel.self) private var offlineSelectionViewModel: OfflineSelectionViewModel?
   @Environment(PanelManagerViewModel.self) private var panelManagerViewModel
   @Environment(\.marineTheme) private var marineTheme
@@ -238,13 +239,13 @@ struct OfflineChartDetailView: View {
 
       // MARK: - Footer (Normal Mode)
       if !viewModel.isEditing {
-        let isEnabled = viewModel.geographicBounds != nil && chartViewModel.isGeoGarageLayerActive(viewModel.layerID)
-        let isVisible = chartViewModel.highlightedOfflineRegion?.id == viewModel.chartID
+        let isEnabled = viewModel.geographicBounds != nil && geoGarageSessionService.isLayerActive(viewModel.layerID)
+        let isVisible = chartCatalogService.highlightedOfflineRegion?.id == viewModel.chartID
         VStack(spacing: MarineTheme.Spacing.small) {
           if isVisible {
             Button(action: {
               withAnimation {
-                chartViewModel.clearOfflineRegionHighlight()
+                chartCatalogService.clearOfflineRegionHighlight()
               }
             }) {
               HStack {
@@ -256,7 +257,7 @@ struct OfflineChartDetailView: View {
           } else {
             Button(action: {
               if isEnabled {
-                viewModel.showOnChart(using: chartViewModel, panelManager: panelManagerViewModel)
+                viewModel.showOnChart(using: chartCatalogService, panelManager: panelManagerViewModel)
               }
             }) {
               HStack {
@@ -343,23 +344,28 @@ struct OfflineChartDetailView: View {
 
   private func performSave() {
     guard !viewModel.isSaveDisabled else { return }
-    Task { @MainActor in
+    let detailVM = self.viewModel
+    Task { @MainActor [weak detailVM] in
+      guard let detailVM else { return }
       do {
-        try await viewModel.saveCustomName()
+        try await detailVM.saveCustomName()
       } catch {
-        viewModel.errorMessage = error.localizedDescription
+        detailVM.errorMessage = error.localizedDescription
       }
     }
   }
 
   private func performDelete() {
-    let chartVM = chartViewModel
-    Task { @MainActor in
+    let detailVM = self.viewModel
+    let catalogService = self.chartCatalogService
+    let dismissAction = self.dismiss
+    Task { @MainActor [weak detailVM, weak catalogService] in
+      guard let detailVM else { return }
       do {
-        try await viewModel.deleteChart(using: chartVM)
-        dismiss()
+        try await detailVM.deleteChart(using: catalogService)
+        dismissAction()
       } catch {
-        viewModel.errorMessage = error.localizedDescription
+        detailVM.errorMessage = error.localizedDescription
       }
     }
   }
@@ -368,7 +374,7 @@ struct OfflineChartDetailView: View {
     viewModel.isDeleting ||
     viewModel.isSaving ||
     (offlineSelectionViewModel?.isSelectionModeActive ?? false) ||
-    !chartViewModel.isOfflineAreaEnabled
+    !geoGarageSessionService.isOfflineAreaEnabled
   }
 
   private func startModifyingZone() {

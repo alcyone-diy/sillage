@@ -402,4 +402,42 @@ final class OfflineChartDetailViewModelTests: XCTestCase {
       XCTAssertEqual(viewModel.errorMessage, expectedError.localizedDescription)
     }
   }
+
+  func testShowOnChartAndDeleteChart_OperateDirectlyOnChartCatalogServiceWithoutChartViewModel() async throws {
+    let mockRepo = MockDownloadRepository()
+    let mockService = MockGeoGarageDownloadService()
+    let chartID = UUID()
+
+    let record = OfflineChartDownload(
+      id: chartID,
+      layerID: "shom",
+      layerName: "SHOM Belle-Île",
+      downloadDate: Date(),
+      relativePath: "Charts/belle_ile.mbtiles",
+      md5: "abc",
+      zoomMax: 14,
+      boundsWKT: "POLYGON((-3.3 47.2, -3.0 47.2, -3.0 47.4, -3.3 47.4, -3.3 47.2))"
+    )
+    try await mockRepo.save(record)
+
+    let catalogService = ChartCatalogService(
+      preferencesService: MockPreferencesService(),
+      configuration: AppConfiguration(geoGarageClientID: "test_client")
+    )
+    let panelManager = PanelManagerViewModel()
+    panelManager.openPanel(.command)
+
+    let viewModel = OfflineChartDetailViewModel(chartID: chartID, downloadRepository: mockRepo, downloadService: mockService)
+    try await waitForInspection(on: viewModel)
+
+    viewModel.showOnChart(using: catalogService, panelManager: panelManager)
+
+    XCTAssertEqual(catalogService.highlightedOfflineRegion?.id, chartID)
+    XCTAssertEqual(catalogService.highlightedOfflineRegion?.name, "SHOM Belle-Île")
+    XCTAssertEqual(catalogService.highlightedOfflineRegion?.layerID, "shom")
+    XCTAssertEqual(panelManager.activePanel, .none)
+
+    try await viewModel.deleteChart(using: catalogService)
+    XCTAssertNil(catalogService.highlightedOfflineRegion, "Deleting the currently highlighted offline chart must clear the catalog highlight")
+  }
 }

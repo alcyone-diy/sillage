@@ -12,9 +12,9 @@ import Foundation
 import OSLog
 
 final class ChartImportService {
-  private let chartStorageService: ChartStorageService
+  private let chartStorageService: any ChartStorageServiceProtocol
 
-  init(chartStorageService: ChartStorageService = ChartStorageService()) {
+  init(chartStorageService: any ChartStorageServiceProtocol = ChartStorageService()) {
     self.chartStorageService = chartStorageService
   }
 

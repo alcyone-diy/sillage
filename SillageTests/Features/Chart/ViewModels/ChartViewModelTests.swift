@@ -52,7 +52,7 @@ final class ChartViewModelTests: XCTestCase {
     )
     
     // Wait for the background task to complete
-    if let task = viewModel.silentFetchTask?.task {
+    if let task = viewModel.geoGarageSessionService.silentFetchTask?.task {
       _ = await task.value
     }
     
@@ -100,7 +100,7 @@ final class ChartViewModelTests: XCTestCase {
     )
     
     // Wait for the background task to complete
-    if let task = viewModel.silentFetchTask?.task {
+    if let task = viewModel.geoGarageSessionService.silentFetchTask?.task {
       _ = await task.value
     }
     
@@ -145,7 +145,7 @@ final class ChartViewModelTests: XCTestCase {
     let newLayer = GeoGarageLayer(layer: "layer1", brandName: "Brand", versionDate: "2026-01-01", validUntil: "2030-01-01")
     mockAuthService.availableLayers = [newLayer]
     try await waitFor(timeout: .seconds(1)) { viewModel.availableGeoGarageLayers.count == 1 }
-    viewModel.clearGeoGarageMessages()
+    viewModel.geoGarageSessionService.clearGeoGarageMessages()
 
     // Assert
     XCTAssertEqual(messageService.messages.count, 0, "Calling updateGeoGarageLayers should clear .geoGarage messages in MessageService")
@@ -228,7 +228,7 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     // Wait for the background task to complete
-    if let task = viewModel.silentFetchTask?.task {
+    if let task = viewModel.geoGarageSessionService.silentFetchTask?.task {
       _ = await task.value
     }
 
@@ -274,7 +274,7 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     // Act
-    viewModel.clearGeoGarageMessages()
+    viewModel.geoGarageSessionService.clearGeoGarageMessages()
 
     // Assert
     XCTAssertEqual(messageService.messages.count, 2, "Only .geoGarage messages should be removed, non-geoGarage messages must remain")
@@ -326,7 +326,7 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     // Wait for the background task to complete
-    if let task = viewModel.silentFetchTask?.task {
+    if let task = viewModel.geoGarageSessionService.silentFetchTask?.task {
       _ = await task.value
     }
 
@@ -366,7 +366,7 @@ final class ChartViewModelTests: XCTestCase {
       keychainManager: mockKeychain
     )
 
-    if let task = viewModel.silentFetchTask?.task {
+    if let task = viewModel.geoGarageSessionService.silentFetchTask?.task {
       _ = await task.value
     }
 
@@ -407,7 +407,7 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     // Act
-    viewModel.clearGeoGarageMessages()
+    viewModel.geoGarageSessionService.clearGeoGarageMessages()
 
     // Assert
     XCTAssertTrue(viewModel.availableGeoGarageLayers.isEmpty)
@@ -438,11 +438,11 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     // Act & Assert (Should not crash when messageService is nil)
-    viewModel.clearGeoGarageMessages()
+    viewModel.geoGarageSessionService.clearGeoGarageMessages()
     let layer = GeoGarageLayer(layer: "layer1", brandName: "Brand", versionDate: "2026-01-01", validUntil: "2030-01-01")
     mockAuthService.availableLayers = [layer]
     try await waitFor(timeout: .seconds(1)) { viewModel.availableGeoGarageLayers.count == 1 }
-    viewModel.clearGeoGarageMessages()
+    viewModel.geoGarageSessionService.clearGeoGarageMessages()
     XCTAssertEqual(viewModel.availableGeoGarageLayers.count, 1)
     _ = viewModel
   }
@@ -481,15 +481,14 @@ final class ChartViewModelTests: XCTestCase {
 
     let layer = GeoGarageLayer(layer: "layer1", brandName: "Brand", versionDate: "2026-01-01", validUntil: "2030-01-01")
     mockAuthService.availableLayers = [layer]
-    viewModel.clearGeoGarageMessages()
+    viewModel.geoGarageSessionService.clearGeoGarageMessages()
 
     // Act
-    viewModel.logoutGeoGarage()
-    try await waitFor { viewModel.availableGeoGarageLayers.isEmpty && messageService.messages.count == 0 }
+    await viewModel.geoGarageSessionService.logout()
 
     // Assert
     XCTAssertTrue(viewModel.availableGeoGarageLayers.isEmpty)
-    XCTAssertEqual(messageService.messages.count, 0, "logoutGeoGarage should clear .geoGarage messages in MessageService")
+    XCTAssertEqual(messageService.messages.count, 0, "GeoGarageSessionService.logout should clear .geoGarage messages in MessageService")
     _ = viewModel
   }
 
@@ -1089,15 +1088,15 @@ final class ChartViewModelTests: XCTestCase {
 
     // Initially or with OpenSeaMap
     viewModel.switchChartSource(to: .openSeaMap)
-    XCTAssertFalse(viewModel.isGeoGarageLayerActive("shom"))
-    XCTAssertNil(viewModel.currentGeoGarageLayerID)
+    XCTAssertFalse(viewModel.geoGarageSessionService.isLayerActive("shom"))
+    XCTAssertNil(viewModel.chartCatalogService.currentGeoGarageLayerID)
 
     // Switch to GeoGarage SHOM
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
-    XCTAssertEqual(viewModel.currentGeoGarageLayerID, "shom")
-    XCTAssertTrue(viewModel.isGeoGarageLayerActive("shom"))
-    XCTAssertFalse(viewModel.isGeoGarageLayerActive("ukho"))
-    XCTAssertFalse(viewModel.isGeoGarageLayerActive(""))
+    XCTAssertEqual(viewModel.chartCatalogService.currentGeoGarageLayerID, "shom")
+    XCTAssertTrue(viewModel.geoGarageSessionService.isLayerActive("shom"))
+    XCTAssertFalse(viewModel.geoGarageSessionService.isLayerActive("ukho"))
+    XCTAssertFalse(viewModel.geoGarageSessionService.isLayerActive(""))
   }
 
   func testCenterOnMeasurePinIfNeeded_WhenPinIsOffScreen_CentersCameraWithPreservedZoom() async throws {
@@ -1187,14 +1186,14 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     let initialSource: ChartSource = .openSeaMap
-    viewModel.currentChartSource = initialSource
+    viewModel.switchChartSource(to: initialSource)
 
     let layers = [
       GeoGarageLayer(layer: "shom", brandName: "SHOM France", versionDate: "2026-01-01", validUntil: "2027-01-01")
     ]
 
     // Act
-    viewModel.handleGeoGarageLoginSuccess(context: .reauthentication, availableLayers: layers)
+    viewModel.geoGarageSessionService.handleLoginSuccess(context: .reauthentication, availableLayers: layers)
 
     // Assert
     XCTAssertEqual(viewModel.currentChartSource, initialSource, "Reauthentication must strictly preserve the existing chart source")
@@ -1228,14 +1227,14 @@ final class ChartViewModelTests: XCTestCase {
     )
 
     let dummyURL = URL(fileURLWithPath: "/path/to/harbor_detail.mbtiles")
-    viewModel.currentChartSource = .localMBTiles(url: dummyURL)
+    viewModel.switchChartSource(to: .localMBTiles(url: dummyURL))
 
     let layers = [
       GeoGarageLayer(layer: "shom", brandName: "SHOM France", versionDate: "2026-01-01", validUntil: "2027-01-01")
     ]
 
     // Act
-    viewModel.handleGeoGarageLoginSuccess(context: .initialSetup, availableLayers: layers)
+    viewModel.geoGarageSessionService.handleLoginSuccess(context: .initialSetup, availableLayers: layers)
 
     // Assert
     XCTAssertEqual(viewModel.currentChartSource, .localMBTiles(url: dummyURL), "Initial login must never overwrite an active local MBTiles chart")
@@ -1269,14 +1268,14 @@ final class ChartViewModelTests: XCTestCase {
       configuration: AppConfiguration(geoGarageClientID: "test_client_id")
     )
 
-    viewModel.currentChartSource = .openSeaMap
+    viewModel.switchChartSource(to: .openSeaMap)
 
     let layers = [
       GeoGarageLayer(layer: "ukho", brandName: "UKHO Admiralty", versionDate: "2026-01-01", validUntil: "2027-01-01")
     ]
 
     // Act
-    viewModel.handleGeoGarageLoginSuccess(context: .initialSetup, availableLayers: layers)
+    viewModel.geoGarageSessionService.handleLoginSuccess(context: .initialSetup, availableLayers: layers)
 
     // Assert
     let expected = ChartSource.remoteGeoGarage(clientID: "test_client_id", layerID: "ukho")
@@ -1325,14 +1324,14 @@ final class ChartViewModelTests: XCTestCase {
       activeNavigationService: activeNavigationService
     )
 
-    viewModel.currentChartSource = .openSeaMap
+    viewModel.switchChartSource(to: .openSeaMap)
 
     let layers = [
       GeoGarageLayer(layer: "shom", brandName: "SHOM France", versionDate: "2026-01-01", validUntil: "2027-01-01")
     ]
 
     // Act
-    viewModel.handleGeoGarageLoginSuccess(context: .initialSetup, availableLayers: layers)
+    viewModel.geoGarageSessionService.handleLoginSuccess(context: .initialSetup, availableLayers: layers)
 
     // Assert
     XCTAssertEqual(viewModel.currentChartSource, .openSeaMap, "Initial login must preserve chart when active navigation (goTo) is in progress")
@@ -2053,9 +2052,9 @@ final class ChartViewModelTests: XCTestCase {
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
 
-    XCTAssertTrue(viewModel.isOfflineAreaEnabled)
-    XCTAssertFalse(viewModel.showOfflineAreaWarning)
-    XCTAssertNil(viewModel.offlineAreaWarningReason)
+    XCTAssertTrue(viewModel.geoGarageSessionService.isOfflineAreaEnabled)
+    XCTAssertFalse(viewModel.geoGarageSessionService.showOfflineAreaWarning)
+    XCTAssertNil(viewModel.geoGarageSessionService.offlineAreaWarningReason)
   }
 
   @MainActor
@@ -2066,9 +2065,9 @@ final class ChartViewModelTests: XCTestCase {
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
 
-    XCTAssertFalse(viewModel.isOfflineAreaEnabled, "Offline area must be disabled when unauthenticated even if GeoGarage chart is active")
-    XCTAssertTrue(viewModel.showOfflineAreaWarning)
-    XCTAssertEqual(viewModel.offlineAreaWarningReason, .unauthenticated)
+    XCTAssertFalse(viewModel.geoGarageSessionService.isOfflineAreaEnabled, "Offline area must be disabled when unauthenticated even if GeoGarage chart is active")
+    XCTAssertTrue(viewModel.geoGarageSessionService.showOfflineAreaWarning)
+    XCTAssertEqual(viewModel.geoGarageSessionService.offlineAreaWarningReason, .unauthenticated)
   }
 
   @MainActor
@@ -2079,9 +2078,9 @@ final class ChartViewModelTests: XCTestCase {
 
     viewModel.switchChartSource(to: .openSeaMap)
 
-    XCTAssertFalse(viewModel.isOfflineAreaEnabled)
-    XCTAssertTrue(viewModel.showOfflineAreaWarning)
-    XCTAssertEqual(viewModel.offlineAreaWarningReason, .nonGeoGarageChartActive)
+    XCTAssertFalse(viewModel.geoGarageSessionService.isOfflineAreaEnabled)
+    XCTAssertTrue(viewModel.geoGarageSessionService.showOfflineAreaWarning)
+    XCTAssertEqual(viewModel.geoGarageSessionService.offlineAreaWarningReason, .nonGeoGarageChartActive)
   }
 
   @MainActor
@@ -2092,25 +2091,26 @@ final class ChartViewModelTests: XCTestCase {
 
     viewModel.switchChartSource(to: .openSeaMap)
 
-    XCTAssertFalse(viewModel.isOfflineAreaEnabled)
-    XCTAssertTrue(viewModel.showOfflineAreaWarning)
-    XCTAssertEqual(viewModel.offlineAreaWarningReason, .unauthenticated, "Unauthenticated reason has precedence over chart source reason")
+    XCTAssertFalse(viewModel.geoGarageSessionService.isOfflineAreaEnabled)
+    XCTAssertTrue(viewModel.geoGarageSessionService.showOfflineAreaWarning)
+    XCTAssertEqual(viewModel.geoGarageSessionService.offlineAreaWarningReason, .unauthenticated, "Unauthenticated reason has precedence over chart source reason")
   }
 
   // MARK: - Unauthenticated GeoGarage Chart Warning Tests
 
   @MainActor
-  func testSwitchChartSourceToGeoGarage_whenUnauthenticated_postsSignRequiredWarningMessage() {
+  func testSwitchChartSourceToGeoGarage_whenUnauthenticated_postsSignRequiredWarningMessage() async throws {
     let mockAuthService = MockGeoGarageAuthService()
     mockAuthService.isGeoGarageAuthenticated = false
     let messageService = MessageService()
     let viewModel = makeSUT(authService: mockAuthService, messageService: messageService)
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
+    try await waitFor { messageService.messages.count == 1 }
 
     XCTAssertEqual(messageService.messages.count, 1)
     let message = messageService.messages.first
-    XCTAssertEqual(message?.id, ChartViewModel.unauthenticatedGeoGarageChartMessageID)
+    XCTAssertEqual(message?.id, GeoGarageSessionService.unauthenticatedGeoGarageChartMessageID)
     XCTAssertEqual(message?.category, .geoGarage)
     XCTAssertEqual(message?.severity, .warning)
     XCTAssertEqual(message?.intent, .openSettings(target: .geoGarage))
@@ -2118,28 +2118,31 @@ final class ChartViewModelTests: XCTestCase {
   }
 
   @MainActor
-  func testSwitchChartSourceToGeoGarage_whenAuthenticated_doesNotPostWarningMessage() {
+  func testSwitchChartSourceToGeoGarage_whenAuthenticated_doesNotPostWarningMessage() async throws {
     let mockAuthService = MockGeoGarageAuthService()
     mockAuthService.isGeoGarageAuthenticated = true
     let messageService = MessageService()
     let viewModel = makeSUT(authService: mockAuthService, messageService: messageService)
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
+    try await Task.sleep(for: .milliseconds(30))
 
     XCTAssertTrue(messageService.messages.isEmpty)
   }
 
   @MainActor
-  func testSwitchChartSourceAwayFromGeoGarage_clearsSignRequiredWarningMessage() {
+  func testSwitchChartSourceAwayFromGeoGarage_clearsSignRequiredWarningMessage() async throws {
     let mockAuthService = MockGeoGarageAuthService()
     mockAuthService.isGeoGarageAuthenticated = false
     let messageService = MessageService()
     let viewModel = makeSUT(authService: mockAuthService, messageService: messageService)
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
+    try await waitFor { messageService.messages.count == 1 }
     XCTAssertEqual(messageService.messages.count, 1)
 
     viewModel.switchChartSource(to: .openSeaMap)
+    try await waitFor { messageService.messages.isEmpty }
     XCTAssertTrue(messageService.messages.isEmpty)
   }
 
@@ -2155,10 +2158,10 @@ final class ChartViewModelTests: XCTestCase {
 
     // Simulate session loss
     mockAuthService.isGeoGarageAuthenticated = false
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitFor { messageService.messages.count == 1 }
 
     XCTAssertEqual(messageService.messages.count, 1)
-    XCTAssertEqual(messageService.messages.first?.id, ChartViewModel.unauthenticatedGeoGarageChartMessageID)
+    XCTAssertEqual(messageService.messages.first?.id, GeoGarageSessionService.unauthenticatedGeoGarageChartMessageID)
   }
 
   @MainActor
@@ -2169,27 +2172,29 @@ final class ChartViewModelTests: XCTestCase {
     let viewModel = makeSUT(authService: mockAuthService, messageService: messageService)
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
+    try await waitFor { messageService.messages.count == 1 }
     XCTAssertEqual(messageService.messages.count, 1)
 
     // Simulate sign-in
     mockAuthService.isGeoGarageAuthenticated = true
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitFor { messageService.messages.isEmpty }
 
     XCTAssertTrue(messageService.messages.isEmpty)
   }
 
   @MainActor
-  func testUpdateUnauthenticatedGeoGarageWarning_whenAlreadyPosted_doesNotReinsertOrDuplicate() {
+  func testUpdateUnauthenticatedGeoGarageWarning_whenAlreadyPosted_doesNotReinsertOrDuplicate() async throws {
     let mockAuthService = MockGeoGarageAuthService()
     mockAuthService.isGeoGarageAuthenticated = false
     let messageService = MessageService()
     let viewModel = makeSUT(authService: mockAuthService, messageService: messageService)
 
     viewModel.switchChartSource(to: .remoteGeoGarage(clientID: "test_client", layerID: "shom"))
+    try await waitFor { messageService.messages.count == 1 }
     XCTAssertEqual(messageService.messages.count, 1)
 
     // Call again to simulate redundant observation or layout trigger
-    viewModel.updateUnauthenticatedGeoGarageWarning()
+    viewModel.geoGarageSessionService.updateUnauthenticatedGeoGarageWarning()
     XCTAssertEqual(messageService.messages.count, 1, "Must not duplicate or re-insert message when already present")
   }
 

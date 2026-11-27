@@ -14,16 +14,14 @@ import UniformTypeIdentifiers
 /// A view that allows the user to manage chart settings, including selecting
 /// the active map source (local or remote) and importing new offline charts.
 struct ChartPreferencesView: View {
-  
-  /// The central view model managing the map's state and data sources.
-  @Environment(ChartViewModel.self) var chartViewModel
-  /// Injects the global design system theme.
+  @Environment(ChartCatalogService.self) private var chartCatalogService
+  @Environment(GeoGarageSessionService.self) private var geoGarageSessionService
   @Environment(\.marineTheme) private var marineTheme
-  
   @Environment(AppEnvironment.self) private var appEnvironment
 
   /// Controls the presentation of the system file picker for importing charts.
   @State private var showingFileImporter = false
+  @State private var importErrorMessage: String?
 
   /// An internal helper enum to simplify determining which broad category of map source is currently active,
   /// facilitating UI updates (like showing checkmarks on the correct row).
@@ -33,10 +31,10 @@ struct ChartPreferencesView: View {
     case openSeaMap
   }
 
-  /// Computed property that maps the specific `currentChartSource` from the view model
+  /// Computed property that maps the active `currentChartSource` from `ChartCatalogService`
   /// to a generic `ChartSourceSelection` category for UI rendering.
   private var currentSelection: ChartSourceSelection {
-    switch chartViewModel.currentChartSource {
+    switch chartCatalogService.currentChartSource {
     case .localMBTiles:
       return .local
     case .remoteGeoGarage:
@@ -44,21 +42,18 @@ struct ChartPreferencesView: View {
     case .openSeaMap:
       return .openSeaMap
     case .none:
-      return .local // Default fallback
+      return .local
     }
   }
 
   var body: some View {
-    // Allows creating bindings to the observable view model properties
-    @Bindable var chartViewModel = chartViewModel
-    
     Form {
       // MARK: - Map Sources Section
       Section {
 
         // Free OpenSeaMap source (Default Fallback)
         Button(action: {
-          chartViewModel.switchChartSource(to: .openSeaMap)
+          chartCatalogService.selectChartSource(.openSeaMap)
         }) {
           ChartSourceRowView(
             title: String(localized: "OpenSeaMap (Free)"),
@@ -70,11 +65,11 @@ struct ChartPreferencesView: View {
         .buttonStyle(.plain)
 
         // Dynamically list all imported local MBTiles files
-        ForEach(chartViewModel.localOfflineCharts, id: \.filename) { mapFile in
+        ForEach(chartCatalogService.localOfflineCharts, id: \.filename) { mapFile in
           let url = mapFile.fileURL
-          
+
           let isSelected = currentSelection == .local && {
-            if case .localMBTiles(let currentURL) = chartViewModel.currentChartSource {
+            if case .localMBTiles(let currentURL) = chartCatalogService.currentChartSource {
               return currentURL == url
             }
             return false
@@ -85,7 +80,7 @@ struct ChartPreferencesView: View {
           } ?? String(localized: "Imported map")
 
           Button(action: {
-            chartViewModel.switchChartSource(to: .localMBTiles(url: url))
+            chartCatalogService.selectChartSource(.localMBTiles(url: url))
           }) {
             ChartSourceRowView(
               title: mapFile.filename,
@@ -96,20 +91,20 @@ struct ChartPreferencesView: View {
           }
           .buttonStyle(.plain)
         }
-        
+
         // List all authorized GeoGarage layers fetched from the API or cache (only when configured)
         if let clientID = appEnvironment.configuration.geoGarageClientID,
-           !chartViewModel.availableGeoGarageLayers.isEmpty {
-          ForEach(chartViewModel.availableGeoGarageLayers) { layer in
+           !geoGarageSessionService.availableLayers.isEmpty {
+          ForEach(geoGarageSessionService.availableLayers) { layer in
             let isSelected = currentSelection == .remote && {
-              if case .remoteGeoGarage(_, let currentLayerID) = chartViewModel.currentChartSource {
+              if case .remoteGeoGarage(_, let currentLayerID) = chartCatalogService.currentChartSource {
                 return currentLayerID == layer.layer
               }
               return false
             }()
 
             Button(action: {
-              chartViewModel.switchChartSource(to: .remoteGeoGarage(clientID: clientID, layerID: layer.layer))
+              chartCatalogService.selectChartSource(.remoteGeoGarage(clientID: clientID, layerID: layer.layer))
             }) {
               ChartSourceRowView(
                 title: layer.brandName,
@@ -131,9 +126,9 @@ struct ChartPreferencesView: View {
       Section {
         if appEnvironment.configuration.isGeoGarageConfigured {
           NavigationLink(value: PanelManagerViewModel.CommandDestination.geoGarageLogin(
-            context: chartViewModel.isGeoGarageAuthenticated ? .reauthentication : .initialSetup
+            context: geoGarageSessionService.isAuthenticated ? .reauthentication : .initialSetup
           )) {
-            Text(chartViewModel.isGeoGarageAuthenticated ? "Manage GeoGarage Account" : "Login to GeoGarage")
+            Text(geoGarageSessionService.isAuthenticated ? "Manage GeoGarage Account" : "Login to GeoGarage")
               .marineFont(.body)
           }
           .marineListCell()
@@ -154,31 +149,48 @@ struct ChartPreferencesView: View {
     .marineListBackground()
     .navigationTitle("Chart Preferences")
     .navigationBarTitleDisplayMode(.inline)
-    
+
     // MARK: - File Importer Config
     .fileImporter(
       isPresented: $showingFileImporter,
-      allowedContentTypes: [.mbtiles], // Restrict selection to .mbtiles only
+      allowedContentTypes: [.mbtiles],
       allowsMultipleSelection: false
     ) { result in
       switch result {
       case .success(let urls):
         if let url = urls.first {
-          chartViewModel.importOfflineChart(from: url)
+          importChart(from: url)
         }
       case .failure(let error):
-        chartViewModel.chartImportError = error.localizedDescription
-        chartViewModel.showImportError = true
+        importErrorMessage = error.localizedDescription
       }
     }
-    
+
     // MARK: - Error Handling Alert
-    .alert(isPresented: $chartViewModel.showImportError) {
-      Alert(
-        title: Text("Import Failed"),
-        message: Text(chartViewModel.chartImportError ?? String(localized: "An unknown error occurred.")),
-        dismissButton: .default(Text("OK"))
+    .alert(
+      "Import Failed",
+      isPresented: Binding(
+        get: { importErrorMessage != nil },
+        set: { if !$0 { importErrorMessage = nil } }
       )
+    ) {
+      Button("OK", role: .cancel) {
+        importErrorMessage = nil
+      }
+    } message: {
+      Text(importErrorMessage ?? String(localized: "An unknown error occurred."))
+    }
+  }
+
+  private func importChart(from url: URL) {
+    let catalogService = self.chartCatalogService
+    Task { @MainActor [weak catalogService] in
+      guard let catalogService else { return }
+      do {
+        try await catalogService.importOfflineChart(from: url)
+      } catch {
+        importErrorMessage = error.localizedDescription
+      }
     }
   }
 }

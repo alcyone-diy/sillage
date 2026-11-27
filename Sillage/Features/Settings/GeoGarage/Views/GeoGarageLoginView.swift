@@ -16,11 +16,11 @@ struct GeoGarageLoginView: View {
   @State private var viewModel: GeoGarageLoginViewModel
 
   @Environment(\.marineTheme) private var marineTheme
-  @Environment(ChartViewModel.self) private var chartViewModel
   @ScaledMetric(relativeTo: .body) private var scaleFactor: CGFloat = 1.0
   @Environment(\.dismiss) private var dismiss
 
   @Environment(GeoGarageAuthService.self) private var authService
+  @Environment(GeoGarageSessionService.self) private var geoGarageSessionService
   @Environment(MessageService.self) private var messageService
   @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
@@ -193,19 +193,26 @@ struct GeoGarageLoginView: View {
   private func startSignIn() {
     // The sign-in page opens in the system browser (ASWebAuthenticationSession, RFC 8252):
     // Sillage never sees the GeoGarage password.
-    Task {
-      let success = await viewModel.login(
-        authService: authService,
-        messageService: messageService,
-        presenter: WebAuthenticationSessionPresenter(session: webAuthenticationSession)
+    let loginVM = self.viewModel
+    let auth = self.authService
+    let messages = self.messageService
+    let sessionService = self.geoGarageSessionService
+    let presenter = WebAuthenticationSessionPresenter(session: webAuthenticationSession)
+    let dismissAction = self.dismiss
+
+    Task { @MainActor [weak loginVM, weak auth, weak messages, weak sessionService] in
+      guard let loginVM, let auth, let messages else { return }
+      let success = await loginVM.login(
+        authService: auth,
+        messageService: messages,
+        presenter: presenter
       )
       if success {
-        // Orchestration at View/Coordinator level
-        chartViewModel.handleGeoGarageLoginSuccess(
-          context: viewModel.context,
-          availableLayers: viewModel.availableLayers
+        sessionService?.handleLoginSuccess(
+          context: loginVM.context,
+          availableLayers: loginVM.availableLayers
         )
-        dismiss()
+        dismissAction()
       }
     }
   }
@@ -215,11 +222,15 @@ struct GeoGarageLoginView: View {
   }
 
   private func performLogout() {
-    Task {
-      await viewModel.performLogout(
-        authService: authService,
-        messageService: messageService,
-        chartViewModel: chartViewModel
+    let loginVM = self.viewModel
+    let sessionService = self.geoGarageSessionService
+    let messages = self.messageService
+
+    Task { @MainActor [weak loginVM, weak sessionService, weak messages] in
+      guard let loginVM, let sessionService, let messages else { return }
+      await loginVM.performLogout(
+        sessionService: sessionService,
+        messageService: messages
       )
     }
   }

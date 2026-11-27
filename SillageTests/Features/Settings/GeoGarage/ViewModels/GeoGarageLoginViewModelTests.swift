@@ -15,25 +15,25 @@ import SwiftUI
 @MainActor
 final class GeoGarageLoginViewModelTests: XCTestCase {
 
-  private func makeChartViewModel(authService: MockGeoGarageAuthService, messageService: MessageService) -> ChartViewModel {
-    let positioningService = MockPositioningService()
+  private func makeSessionServices(
+    authService: MockGeoGarageAuthService,
+    messageService: MessageService
+  ) -> (catalog: ChartCatalogService, session: GeoGarageSessionService) {
     let preferencesService = MockPreferencesService()
-    let permissionService = PermissionService(positioningService: positioningService, notificationService: LocalNotificationService())
-    let backgroundMonitoringService = DefaultBackgroundMonitoringService(positioningService: positioningService)
-    let anchorService = AnchorService(positioningService: positioningService, preferencesService: preferencesService, notificationService: LocalNotificationService(), permissionService: permissionService, backgroundMonitoringService: backgroundMonitoringService, stateStore: MockAnchorStateStore())
-    let anchorViewModel = AnchorViewModel(anchorService: anchorService)
-    let instrumentDampingService = InstrumentDampingService(positioningService: positioningService)
-    return ChartViewModel(
-      positioningService: positioningService,
-      instrumentDampingService: instrumentDampingService,
+    let configuration = AppConfiguration(geoGarageClientID: "test_client_id")
+    let catalog = ChartCatalogService(
       preferencesService: preferencesService,
-      authService: authService,
-      anchorService: anchorService,
-      anchorViewModel: anchorViewModel,
-      waypointService: nil,
-      messageService: messageService,
-      keychainManager: MockKeychainManager()
+      configuration: configuration
     )
+    let session = GeoGarageSessionService(
+      authService: authService,
+      chartCatalogService: catalog,
+      messageService: messageService,
+      keychainManager: MockKeychainManager(),
+      configuration: configuration
+    )
+    session.start()
+    return (catalog, session)
   }
 
   @MainActor
@@ -237,7 +237,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
   func testLoginAndLogoutUpdateIsAuthenticatedState() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: MockGeoGaragePartnerSecretService(),
@@ -258,18 +258,17 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     XCTAssertEqual(viewModel.isAuthenticated, true)
 
     await viewModel.performLogout(
-      authService: mockAuthService,
-      messageService: messageService,
-      chartViewModel: chartViewModel
+      sessionService: sessionService,
+      messageService: messageService
     )
     XCTAssertEqual(viewModel.isAuthenticated, false)
   }
 
-  func testLogoutClearsGeoGarageMessagesAndDelegatesToChartViewModel() async {
+  func testLogoutClearsGeoGarageMessagesAndDelegatesToSessionService() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
     messageService.post(AppMessage(title: "Auth Error", detail: "Invalid credentials", severity: .error, category: .geoGarage))
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: MockGeoGaragePartnerSecretService(),
@@ -278,22 +277,21 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     viewModel.availableLayers = [GeoGarageLayer(layer: "l1", brandName: "Brand", versionDate: "2026-01-01", validUntil: "2030-01-01")]
     viewModel.isAuthorizationReady = true
     mockAuthService.availableLayers = viewModel.availableLayers
-    chartViewModel.clearGeoGarageMessages()
+    sessionService.clearGeoGarageMessages()
 
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
 
     XCTAssertTrue(viewModel.availableLayers.isEmpty)
     XCTAssertFalse(viewModel.isAuthorizationReady)
-    XCTAssertTrue(chartViewModel.availableGeoGarageLayers.isEmpty)
+    XCTAssertTrue(sessionService.availableLayers.isEmpty)
     XCTAssertEqual(messageService.messages.count, 0)
-    _ = chartViewModel
   }
 
   func testLogoutClearsGeoGarageMessagesAndAuthServiceState() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
     messageService.post(AppMessage(title: "Auth Error", detail: "Invalid credentials", severity: .error, category: .geoGarage))
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: MockGeoGaragePartnerSecretService(),
@@ -302,7 +300,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     viewModel.availableLayers = [GeoGarageLayer(layer: "l1", brandName: "Brand", versionDate: "2026-01-01", validUntil: "2030-01-01")]
     viewModel.isAuthorizationReady = true
 
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
 
     XCTAssertTrue(viewModel.availableLayers.isEmpty)
     XCTAssertFalse(viewModel.isAuthorizationReady)
@@ -336,14 +334,14 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     XCTAssertEqual(messageService.messages.first?.severity, .warning)
   }
 
-  /// `ChartViewModel.handleGeoGarageLoginSuccess` calls `clearGeoGarageMessages()` after a sign-in,
+  /// `GeoGarageSessionService.handleLoginSuccess` calls `clearGeoGarageMessages()` after a sign-in,
   /// and the silent layer fetch does the same on every success: the offline warning must survive both.
   func testOfflineChartsWarningSurvivesAuthSuccessClear() async {
     let mockAuthService = MockGeoGarageAuthService()
     let secretService = MockGeoGaragePartnerSecretService()
     secretService.errorToThrow = .noProfile
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: secretService,
@@ -353,7 +351,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     _ = await viewModel.login(authService: mockAuthService, messageService: messageService, presenter: MockGeoGarageAuthorizationPresenter())
     XCTAssertEqual(messageService.messages.count, 1)
 
-    chartViewModel.clearGeoGarageMessages()
+    sessionService.clearGeoGarageMessages()
 
     XCTAssertEqual(messageService.messages.count, 1, "the offline warning must not go away with the authentication messages")
     XCTAssertEqual(messageService.messages.first?.category, .offlineCharts)
@@ -368,14 +366,14 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
       severity: .warning,
       category: .offlineCharts
     ))
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: MockGeoGaragePartnerSecretService(),
       downloadRepository: MockDownloadRepo()
     )
 
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
 
     XCTAssertTrue(
       messageService.messages.isEmpty,
@@ -474,7 +472,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
   func testAsyncLoginReturnsSuccessAndDecouplesChartViewModel() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: MockGeoGaragePartnerSecretService(),
@@ -485,8 +483,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     let success = await viewModel.login(authService: mockAuthService, messageService: messageService, presenter: MockGeoGarageAuthorizationPresenter())
 
     if success {
-      // Orchestration at View/Coordinator level
-      chartViewModel.handleGeoGarageLoginSuccess(
+      sessionService.handleLoginSuccess(
         context: viewModel.context,
         availableLayers: viewModel.availableLayers
       )
@@ -495,7 +492,6 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     XCTAssertTrue(success)
     XCTAssertTrue(viewModel.isAuthorizationReady)
     XCTAssertNil(viewModel.errorMessage)
-    _ = chartViewModel
   }
 
   func testFailedLoginReturnsFalse() async {
@@ -529,8 +525,8 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
   func testLogoutDoesNotPolluteStandardUserDefaults() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
-    chartViewModel.currentChartSource = .remoteGeoGarage(clientID: "test", layerID: "shom")
+    let (catalogService, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
+    catalogService.selectChartSource(.remoteGeoGarage(clientID: "test", layerID: "shom"))
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
       partnerSecretService: MockGeoGaragePartnerSecretService(),
@@ -538,16 +534,17 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     )
 
     let beforeValue = UserDefaults.standard.string(forKey: "chartSource")
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
     let afterValue = UserDefaults.standard.string(forKey: "chartSource")
 
+    XCTAssertEqual(catalogService.currentChartSource, .openSeaMap)
     XCTAssertEqual(beforeValue, afterValue, "Running performLogout in tests must not mutate UserDefaults.standard")
   }
 
   func testLogoutDeletesPhysicalMBTilesFilesAndRecords() async throws {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
 
     let testFileName = "test_logout_\(UUID().uuidString).mbtiles"
     let relativePath = "Charts/\(testFileName)"
@@ -579,7 +576,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
       downloadRepository: mockDownloadRepo
     )
 
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
 
     XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path), "Physical file must be deleted upon logout")
     XCTAssertTrue(mockDownloadRepo.downloads.isEmpty, "Download repository records must be cleaned up upon logout")
@@ -588,7 +585,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
   func testLogoutCleansUpDatabaseRecordEvenIfFileAlreadyMissing() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
 
     let mockDownloadRepo = MockDownloadRepo()
     let download = OfflineChartDownload(
@@ -609,7 +606,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
       downloadRepository: mockDownloadRepo
     )
 
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
 
     XCTAssertTrue(mockDownloadRepo.downloads.isEmpty, "Missing file on disk must not prevent database record cleanup")
   }
@@ -742,7 +739,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
   func testLogoutWhenRepositoryIsNilSucceeds() async {
     let mockAuthService = MockGeoGarageAuthService()
     let messageService = MessageService()
-    let chartViewModel = makeChartViewModel(authService: mockAuthService, messageService: messageService)
+    let (_, sessionService) = makeSessionServices(authService: mockAuthService, messageService: messageService)
 
     let viewModel = GeoGarageLoginViewModel(
       offlineMapManager: MockOfflineMapManager(),
@@ -752,7 +749,7 @@ final class GeoGarageLoginViewModelTests: XCTestCase {
     viewModel.availableLayers = [GeoGarageLayer(layer: "l1", brandName: "Brand", versionDate: "2026-01-01", validUntil: "2030-01-01")]
     viewModel.isAuthorizationReady = true
 
-    await viewModel.performLogout(authService: mockAuthService, messageService: messageService, chartViewModel: chartViewModel)
+    await viewModel.performLogout(sessionService: sessionService, messageService: messageService)
 
     XCTAssertTrue(viewModel.availableLayers.isEmpty)
     XCTAssertFalse(viewModel.isAuthorizationReady)

@@ -13,28 +13,13 @@ import SQLite3
 import CoreLocation
 import OSLog
 
-struct MBTilesBounds {
-  let minLon: Double
-  let minLat: Double
-  let maxLon: Double
-  let maxLat: Double
-}
-
-struct MBTilesMetadata {
-  let center: CLLocationCoordinate2D?
-  let defaultZoom: Double?
-  let bounds: MBTilesBounds?
-  let minZoom: Double?
-  let maxZoom: Double?
-}
-
-class MBTilesHelper {
+enum MBTilesHelper {
 
   /// Extracts metadata from the 'metadata' table of an MBTiles file.
   ///
   /// - Parameter url: The local URL pointing to the `.mbtiles` file
   /// - Returns: An `MBTilesMetadata` structure containing the center and default zoom (if available).
-  static func extractMetadata(from url: URL) -> MBTilesMetadata {
+  nonisolated static func extractMetadata(from url: URL) -> MBTilesMetadata {
     var db: OpaquePointer?
 
     defer {

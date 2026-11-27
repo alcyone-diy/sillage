@@ -235,10 +235,10 @@ final class OfflineChartDetailViewModel {
   /// Centers the navigation chart camera on the bounding box of this offline package and closes the command panel.
   ///
   /// - Parameters:
-  ///   - chartViewModel: The active chart state manager.
+  ///   - chartCatalogService: The cartography catalog orchestrator.
   ///   - panelManager: The panel manager controlling the command view stack.
   func showOnChart(
-    using chartViewModel: ChartViewModel,
+    using chartCatalogService: ChartCatalogService,
     panelManager: PanelManagerViewModel
   ) {
     guard let bounds = geographicBounds else {
@@ -246,14 +246,14 @@ final class OfflineChartDetailViewModel {
       return
     }
 
-    // Highlight the chart boundary on the map, fit the camera, and close the panel smoothly
-    chartViewModel.highlightOfflineRegion(id: chartID, name: chartName, bounds: bounds, layerID: layerID)
+    // Highlight the chart boundary in the catalog (emitting a map framing request) and close the panel smoothly
+    chartCatalogService.highlightOfflineRegion(id: chartID, name: chartName, bounds: bounds, layerID: layerID)
     panelManager.closePanel()
   }
 
   /// Deletes the offline chart record and its underlying physical `.mbtiles` file.
-  /// - Parameter chartViewModel: Optional active chart view model to clear highlight if this chart is currently highlighted.
-  func deleteChart(using chartViewModel: ChartViewModel? = nil) async throws {
+  /// - Parameter chartCatalogService: Optional cartography catalog service to clear highlight if this chart is currently highlighted.
+  func deleteChart(using chartCatalogService: ChartCatalogService? = nil) async throws {
     isDeleting = true
     defer { isDeleting = false }
 
@@ -265,8 +265,8 @@ final class OfflineChartDetailViewModel {
         try await downloadRepository.delete(id: chartID)
       }
 
-      if chartViewModel?.highlightedOfflineRegion?.id == chartID {
-        chartViewModel?.clearOfflineRegionHighlight()
+      if chartCatalogService?.highlightedOfflineRegion?.id == chartID {
+        chartCatalogService?.clearOfflineRegionHighlight()
       }
       self.errorMessage = nil
     } catch {

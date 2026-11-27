@@ -11,10 +11,7 @@
 import Foundation
 import MapLibre
 
-enum ChartSource: Equatable, Sendable {
-  case localMBTiles(url: URL)
-  case remoteGeoGarage(clientID: String, layerID: String)
-  case openSeaMap
+extension ChartSource {
 
   /// Creates and configures the corresponding MLNRasterTileSource.
   @MainActor

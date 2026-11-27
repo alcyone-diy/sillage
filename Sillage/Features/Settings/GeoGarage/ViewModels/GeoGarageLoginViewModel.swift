@@ -123,21 +123,16 @@ final class GeoGarageLoginViewModel {
   }
 
   func performLogout(
-    authService: GeoGarageAuthServiceProtocol,
-    messageService: MessageService,
-    chartViewModel: ChartViewModel
+    sessionService: GeoGarageSessionService,
+    messageService: MessageService
   ) async {
     loginTask?.cancel()
     availableLayers = []
     isAuthorizationReady = false
     errorMessage = nil
-    await authService.logout()
+    await sessionService.logout()
     authRefreshGeneration += 1
     isAuthenticated = false
-    messageService.clear(category: .geoGarage)
-    // Signed out, the "offline charts unavailable" warning no longer makes sense.
-    messageService.clear(category: .offlineCharts)
-    chartViewModel.logoutGeoGarage()
 
     do {
       try await offlineMapManager.deleteAllPacks()
@@ -203,10 +198,6 @@ final class GeoGarageLoginViewModel {
     }
 
     try? await offlineMapManager.clearAmbientCache()
-
-    if case .remoteGeoGarage = chartViewModel.currentChartSource {
-      chartViewModel.switchChartSource(to: .openSeaMap)
-    }
   }
 
   /// Starts the GeoGarage sign-in: authorization page in the system browser (PKCE), then fetches
@@ -258,7 +249,7 @@ final class GeoGarageLoginViewModel {
             detail: .localized("GeoGarage did not provide the decryption secret. Online charts work; offline downloads are disabled until the next sign-in."),
             severity: .warning,
             // Dedicated category: clearing `.geoGarage` below (and in
-            // `ChartViewModel.handleGeoGarageLoginSuccess`) would erase the warning as soon as it
+            // `GeoGarageSessionService.handleLoginSuccess`) would erase the warning as soon as it
             // is posted.
             category: .offlineCharts
           )

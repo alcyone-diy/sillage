@@ -264,30 +264,50 @@ final class AppEnvironment {
       preferencesService: preferencesService
     )
 
+    // Cartography & GeoGarage Session Orchestration
+    let chartStorageService = ChartStorageService()
+    let chartCatalogService = ChartCatalogService(
+      preferencesService: preferencesService,
+      chartStorageService: chartStorageService,
+      configuration: configuration
+    )
+
     // ViewModels & post-assembly startup
     let anchorViewModel = AnchorViewModel(anchorService: anchorService)
     let appViewModel = AppViewModel(
       preferencesService: preferencesService,
+      chartImportService: ChartImportService(chartStorageService: chartStorageService),
       anchorService: anchorService
     )
 
     navServices.instrumentDampingService.start()
     await navServices.activeNavigationService.start(legacyDefaults: self.userDefaults)
+    await chartCatalogService.start()
+
+    let geoGarageSessionService = GeoGarageSessionService(
+      authService: geoGarage.authService,
+      chartCatalogService: chartCatalogService,
+      messageService: messageService,
+      keychainManager: keychainManager,
+      configuration: configuration,
+      isNavigationOrRecordingActive: { [weak trackRecordingService = navServices.trackRecordingService, weak activeNavigationService = navServices.activeNavigationService] in
+        (trackRecordingService?.state ?? .idle) != .idle || activeNavigationService?.goToWaypointID != nil
+      }
+    )
+    geoGarageSessionService.start()
 
     let chartViewModel = ChartViewModel(
       positioningService: navServices.positioningService,
       instrumentDampingService: navServices.instrumentDampingService,
       preferencesService: preferencesService,
-      authService: geoGarage.authService,
+      chartCatalogService: chartCatalogService,
+      geoGarageSessionService: geoGarageSessionService,
       anchorService: anchorService,
       anchorViewModel: anchorViewModel,
       trackService: navServices.trackService,
       trackRecordingService: navServices.trackRecordingService,
       waypointService: navServices.waypointService,
-      activeNavigationService: navServices.activeNavigationService,
-      messageService: messageService,
-      keychainManager: keychainManager,
-      configuration: configuration
+      activeNavigationService: navServices.activeNavigationService
     )
     let activeTrackViewModel = ActiveTrackViewModel(
       trackRecordingService: navServices.trackRecordingService,
@@ -347,7 +367,9 @@ final class AppEnvironment {
       waypointService: navServices.waypointService,
       activeNavigationService: navServices.activeNavigationService,
       instrumentDampingService: navServices.instrumentDampingService,
+      chartCatalogService: chartCatalogService,
       geoGarageAuthService: geoGarage.authService,
+      geoGarageSessionService: geoGarageSessionService,
       geoGarageLayerRepository: geoGarage.layerRepository,
       geoGarageDownloadRepository: geoGarage.downloadRepository,
       geoGaragePackageService: geoGarage.packageService,
@@ -672,7 +694,7 @@ final class AppEnvironment {
       return
     }
 
-    container.chartViewModel.refreshGeoGarageLayersIfAuthenticated()
+    container.geoGarageSessionService.refreshLayersIfAuthenticated()
     geoGarageOfflineCoordinator?.schedulePackageSecretRestore()
     await container.geoGarageDownloadService.resumePendingDownloadIfNeeded()
   }

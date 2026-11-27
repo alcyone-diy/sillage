@@ -27,6 +27,7 @@ final class MockGeoGarageAuthService: GeoGarageAuthServiceProtocol, @unchecked S
   var rawAuthenticateErrorToThrow: (any Error)?
   var shouldFailFetchAccountSettings = false
   var shouldFailWithNetworkError = false
+  var rawFetchSettingsErrorToThrow: (any Error)?
   var refreshErrorToThrow: AuthError?
   private(set) var lastPresenter: (any GeoGarageAuthorizationPresenting)?
   /// Number of authorization page openings: a double tap must produce a single one.
@@ -79,6 +80,9 @@ final class MockGeoGarageAuthService: GeoGarageAuthServiceProtocol, @unchecked S
   }
 
   func fetchAccountSettings(accessToken: String) async throws -> GeoGarageSettingsResponse {
+    if let rawError = rawFetchSettingsErrorToThrow {
+      throw rawError
+    }
     if shouldFailWithNetworkError {
       if !availableLayers.isEmpty {
         return GeoGarageSettingsResponse(customerID: "cus_mock123", layers: availableLayers)

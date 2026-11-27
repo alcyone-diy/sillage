@@ -32,33 +32,33 @@ final class ChartViewModel {
   private static let anchorVisualVesselThrottleDistance = Measurement<UnitLength>(value: 3.0, unit: .meters)
   
   var trackingMode: ChartTrackingMode = .free
-  var currentChartSource: ChartSource?
-  var chartBounds: MBTilesBounds?
   var currentVisibleBounds: GeographicBoundingBox?
-  var maxZoom: Double?
-  var minZoom: Double?
-  
-  // MARK: - Chart Sources Data
-  
-  /// Stored list of authorized GeoGarage layers sorted alphabetically by brand name.
-  /// Automatically updated and sorted once whenever `authService.availableLayers` changes.
-  private(set) var availableGeoGarageLayers: [GeoGarageLayer] = []
-  
-  var isGeoGarageAuthenticated: Bool {
-    authService.isGeoGarageAuthenticated
+
+  // MARK: - Bridged Cartography & GeoGarage State
+
+  var currentChartSource: ChartSource? {
+    chartCatalogService.currentChartSource
   }
-  
-  /// Represents locally stored MBTiles files.
-  /// This array is automatically kept in sync with the file system by the ChartStorageService.
-  var localOfflineCharts: [MBTileFile] = []
-  
-  var chartImportError: String?
-  var showImportError: Bool = false
-  
-  var isOpenSeaMapOverlayEnabled: Bool = false {
-    didSet {
-      preferencesService.isOpenSeaMapOverlayEnabled = isOpenSeaMapOverlayEnabled
-    }
+
+  var chartBounds: MBTilesBounds? {
+    chartCatalogService.chartBounds
+  }
+
+  var maxZoom: Double? {
+    chartCatalogService.maxZoom
+  }
+
+  var minZoom: Double? {
+    chartCatalogService.minZoom
+  }
+
+  var availableGeoGarageLayers: [GeoGarageLayer] {
+    geoGarageSessionService.availableLayers
+  }
+
+  var isOpenSeaMapOverlayEnabled: Bool {
+    get { chartCatalogService.isOpenSeaMapOverlayEnabled }
+    set { chartCatalogService.isOpenSeaMapOverlayEnabled = newValue }
   }
 
   // MARK: - Action Card State
@@ -80,62 +80,12 @@ final class ChartViewModel {
   }
 
   // MARK: - Chart Camera State
-  
+
   var centerCoordinate: CLLocationCoordinate2D = AppConstants.defaultMapCenter
   var zoomLevel: Double = 10.0
   var chartDirection: Measurement<UnitAngle> = Measurement(value: 0.0, unit: UnitAngle.degrees)
   var isMapMoving: Bool = false
-  
-  // MARK: - Offline Area State
-  
-  /// The underlying cause preventing offline region selection or package downloading.
-  enum OfflineAreaWarningReason: Equatable, Sendable {
-    case unauthenticated
-    case nonGeoGarageChartActive
-  }
 
-  /// Returns the specific reason why offline chart operations are currently disabled, or `nil` if enabled.
-  var offlineAreaWarningReason: OfflineAreaWarningReason? {
-    if !isGeoGarageAuthenticated {
-      return .unauthenticated
-    }
-    if case .remoteGeoGarage = currentChartSource {
-      return nil
-    }
-    return .nonGeoGarageChartActive
-  }
-
-  /// Indicates whether offline area selection and downloads are currently permitted.
-  /// Requires both an authenticated GeoGarage session and an active GeoGarage chart layer.
-  var isOfflineAreaEnabled: Bool {
-    offlineAreaWarningReason == nil
-  }
-  
-  var showOfflineAreaWarning: Bool {
-    offlineAreaWarningReason != nil
-  }
-
-  /// Returns the identifier of the active GeoGarage layer if one is currently selected.
-  var currentGeoGarageLayerID: String? {
-    if case .remoteGeoGarage(_, let layerID) = currentChartSource {
-      return layerID
-    }
-    return nil
-  }
-
-  /// Returns whether the provided GeoGarage layer ID matches the currently active chart layer.
-  func isGeoGarageLayerActive(_ layerID: String) -> Bool {
-    guard !layerID.isEmpty, let activeID = currentGeoGarageLayerID else { return false }
-    if activeID.caseInsensitiveCompare(layerID) == .orderedSame {
-      return true
-    }
-    if let activeLayer = availableGeoGarageLayers.first(where: { $0.layer.caseInsensitiveCompare(activeID) == .orderedSame }),
-       activeLayer.brandName.caseInsensitiveCompare(layerID) == .orderedSame {
-      return true
-    }
-    return false
-  }
-  
   // MARK: - Navigation & Telemetry
   
   var currentCoordinate: CLLocationCoordinate2D?
@@ -168,26 +118,26 @@ final class ChartViewModel {
   var anchorVisualState: AnchorVisualState?
   var offlineMaskVisualState: OfflineMaskVisualState?
   var offlineRegionScreenLabels: [OfflineRegionScreenLabel] = []
-  var highlightedOfflineRegion: HighlightedOfflineRegion?
+  var highlightedOfflineRegion: HighlightedOfflineRegion? {
+    chartCatalogService.highlightedOfflineRegion
+  }
   var displayedTrackSessionID: String? {
     didSet {
       preferencesService.displayedTrackSessionID = displayedTrackSessionID
     }
   }
-  
+
   // MARK: - Map Scale
-  
+
   var mapScale: Measurement<UnitLength>? = nil
-  
-  
-  // MARK: - Private Services & Tasks
-  
-  private var chartLayer: ChartLayer?
+
+  // MARK: - Services & Tasks
+
+  let chartCatalogService: ChartCatalogService
+  let geoGarageSessionService: GeoGarageSessionService
   private let positioningService: PositioningService
   private let instrumentDampingService: InstrumentDampingService<ContinuousClock>
-  private let chartStorageService = ChartStorageService()
   private var preferencesService: PreferencesServiceProtocol
-  private let authService: GeoGarageAuthServiceProtocol
   private let waypointService: WaypointService
   private let activeNavigationService: ActiveNavigationService
   private let trackService: TrackService
@@ -196,9 +146,6 @@ final class ChartViewModel {
   let anchorViewModel: AnchorViewModel
   let calloutViewModel = MapCalloutViewModel()
   let measureToolViewModel = MeasureToolViewModel()
-  private let messageService: MessageService
-  private let keychainManager: any KeychainManaging
-  private let configuration: AppConfiguration
   private var lastPositionedDraftID: String?
   private var lastPositionedDraftCoordinate: CLLocationCoordinate2D?
   
@@ -234,7 +181,8 @@ final class ChartViewModel {
   /// when the ViewModel is deallocated, adhering to Swift 6 strict concurrency rules
   /// without requiring a non-isolated `deinit`.
   private var instrumentTask: TaskCancellable?
-  private var observationTask: TaskCancellable?
+  private var highlightRequestsTask: TaskCancellable?
+  private var cameraDefaultsTask: TaskCancellable?
   private var navigationActivationTask: TaskCancellable?
   private var waypointsObservationTask: TaskCancellable?
   private var anchorObservationTask: TaskCancellable?
@@ -243,10 +191,9 @@ final class ChartViewModel {
   private var mapScaleThrottleTask: TaskCancellable?
   private var pendingCenterCoordinate: CLLocationCoordinate2D?
   private var pendingScaleAndZoom: (metersPerPoint: Double, zoomLevel: Double)?
-  
+
   private var maskCalculationTask: TaskCancellable?
   private var displayedTrackObservationTask: TaskCancellable?
-  var silentFetchTask: TaskCancellable?
   
   // MARK: - Throttled Camera Updates
   
@@ -401,84 +348,56 @@ final class ChartViewModel {
     positioningService: PositioningService,
     instrumentDampingService: InstrumentDampingService<ContinuousClock>,
     preferencesService: PreferencesServiceProtocol,
-    authService: GeoGarageAuthServiceProtocol,
+    chartCatalogService: ChartCatalogService,
+    geoGarageSessionService: GeoGarageSessionService,
     anchorService: AnchorService,
     anchorViewModel: AnchorViewModel,
     trackService: TrackService,
     trackRecordingService: TrackRecordingService,
     waypointService: WaypointService,
-    activeNavigationService: ActiveNavigationService,
-    messageService: MessageService,
-    keychainManager: any KeychainManaging = KeychainManager.shared,
-    configuration: AppConfiguration
+    activeNavigationService: ActiveNavigationService
   ) {
     self.positioningService = positioningService
     self.instrumentDampingService = instrumentDampingService
     self.preferencesService = preferencesService
-    self.authService = authService
+    self.chartCatalogService = chartCatalogService
+    self.geoGarageSessionService = geoGarageSessionService
     self.anchorService = anchorService
     self.anchorViewModel = anchorViewModel
     self.waypointService = waypointService
     self.activeNavigationService = activeNavigationService
     self.trackService = trackService
     self.trackRecordingService = trackRecordingService
-    self.messageService = messageService
-    self.keychainManager = keychainManager
-    self.configuration = configuration
-    self.isOpenSeaMapOverlayEnabled = self.preferencesService.isOpenSeaMapOverlayEnabled
     self.trackingMode = self.preferencesService.lastMapTrackingMode ?? .free
-    
-    loadSavedChartSource()
+
+    if let initialCameraDefaults = chartCatalogService.latestCameraDefaults {
+      applyCameraDefaultsIfNeeded(initialCameraDefaults)
+    }
+    loadSavedCameraState()
+    setupCatalogStreams()
     setupInstrumentTask()
     setupWaypointService()
     setupAnchorService()
     setupTrackRecordingService()
-    silentlyFetchGeoGarageLayers()
-    setupGeoGarageLayersObservation()
-    startObservingLocalCharts()
     observePreferences()
   }
-  
+
   // MARK: - Data Observation & Management
-  
-  private func setupGeoGarageLayersObservation() {
-    updateAvailableGeoGarageLayers()
-    updateUnauthenticatedGeoGarageWarning()
-    observeGeoGarageLayers()
-  }
 
-  private func observeGeoGarageLayers() {
-    let authService = self.authService
-    withObservationTracking {
-      _ = authService.availableLayers
-      _ = authService.isGeoGarageAuthenticated
-      _ = authService.isDeferredForProtectedData
-    } onChange: { [weak self] in
-      Task { @MainActor [weak self] in
-        guard let self = self else { return }
-        self.updateAvailableGeoGarageLayers()
-        self.updateUnauthenticatedGeoGarageWarning()
-        self.observeGeoGarageLayers()
+  private func setupCatalogStreams() {
+    highlightRequestsTask = TaskCancellable(Task { @MainActor [weak self] in
+      guard let stream = self?.chartCatalogService.highlightRequestsStream else { return }
+      for await region in stream {
+        guard !Task.isCancelled, let self else { break }
+        self.fitBounds(region.bounds)
       }
-    }
-  }
+    })
 
-  private func updateAvailableGeoGarageLayers() {
-    availableGeoGarageLayers = authService.availableLayers.sorted {
-      $0.brandName.localizedStandardCompare($1.brandName) == .orderedAscending
-    }
-  }
-
-  private func startObservingLocalCharts() {
-    observationTask = TaskCancellable(Task { @MainActor [weak self] in
-      guard let storageService = self?.chartStorageService else { return }
-      let stream = storageService.observeMBTilesDirectory()
-      for await files in stream {
-        guard let self = self else { return }
-        // Keep local charts sorted alphabetically by filename for predictable UI presentation
-        self.localOfflineCharts = files.sorted {
-          $0.filename.localizedStandardCompare($1.filename) == .orderedAscending
-        }
+    cameraDefaultsTask = TaskCancellable(Task { @MainActor [weak self] in
+      guard let stream = self?.chartCatalogService.cameraDefaultsStream else { return }
+      for await defaults in stream {
+        guard !Task.isCancelled, let self else { break }
+        self.applyCameraDefaultsIfNeeded(defaults)
       }
     })
   }
@@ -678,157 +597,7 @@ final class ChartViewModel {
     
     syncActiveGoToVisualState()
   }
-  
-  /// Initiates the asynchronous import of an MBTiles file and switches the chart to it upon success.
-  func importOfflineChart(from url: URL) {
-    Task { [weak self] in
-      guard let self else { return }
-      do {
-        let importedURL = try await self.chartStorageService.importChart(from: url)
-        self.switchChartSource(to: .localMBTiles(url: importedURL))
-      } catch {
-        self.chartImportError = error.localizedDescription
-        self.showImportError = true
-      }
-    }
-  }
-  
-  func clearGeoGarageMessages() {
-    self.messageService.clear(category: .geoGarage)
-  }
 
-  /// Handles post-login domain orchestration for GeoGarage.
-  ///
-  /// - Important: Safety check! Never overwrite an active navigation/recording or a local MBTiles chart.
-  ///   On reauthentication, the existing chart source is strictly preserved.
-  func handleGeoGarageLoginSuccess(
-    context: GeoGarageLoginContext,
-    availableLayers: [GeoGarageLayer]
-  ) {
-    clearGeoGarageMessages()
-
-    guard context == .initialSetup else {
-      Logger.network.info("GeoGarage reauthentication: preserving existing active chart source.")
-      return
-    }
-
-    // Defensive safety check: never overwrite an active navigation or recording session.
-    let isTrackingActive = trackRecordingService.state != .idle
-    let isGoToActive = goToWaypointID != nil
-
-    if isTrackingActive || isGoToActive {
-      Logger.network.info("GeoGarage initial setup: active navigation or recording session in progress, preserving current chart.")
-      return
-    }
-
-    // Defensive safety check: never crush a local MBTiles chart or an existing GeoGarage selection.
-    switch currentChartSource {
-    case .localMBTiles:
-      Logger.network.info("GeoGarage initial setup: local MBTiles chart active, preserving current chart.")
-    case .remoteGeoGarage:
-      Logger.network.info("GeoGarage initial setup: GeoGarage chart already active, preserving current chart.")
-    case .openSeaMap, .none:
-      if let firstLayer = availableLayers.first, let clientID = configuration.geoGarageClientID {
-        Logger.network.info("GeoGarage initial setup: switching to default layer \(firstLayer.layer, privacy: .public).")
-        switchChartSource(to: .remoteGeoGarage(clientID: clientID, layerID: firstLayer.layer))
-      }
-    }
-  }
-  
-  func logoutGeoGarage() {
-    silentFetchTask?.cancel()
-    Task { [weak self] in
-      await self?.authService.logout()
-      self?.messageService.clear(category: .geoGarage)
-    }
-  }
-  
-  /// Authenticates with GeoGarage in the background using stored credentials to populate available layers.
-  func refreshGeoGarageLayersIfAuthenticated() {
-    guard isGeoGarageAuthenticated else { return }
-    silentlyFetchGeoGarageLayers()
-  }
-
-  private func silentlyFetchGeoGarageLayers() {
-    silentFetchTask?.cancel()
-    guard configuration.isGeoGarageConfigured else { return }
-    silentFetchTask = TaskCancellable(Task { [weak self] in
-      guard let self else { return }
-      let resolvedAccessToken: String?
-      do {
-        resolvedAccessToken = try await self.keychainManager.retrieveValidToken(for: GeoGarageKeychainKeys.accessToken)
-      } catch {
-        Logger.network.error("Failed to read GeoGarage access token from Keychain during silent layer fetch: \(error.localizedDescription, privacy: .public)")
-        return
-      }
-      guard !Task.isCancelled else { return }
-      guard let accessToken = resolvedAccessToken else {
-        self.authService.authError = nil
-        return
-      }
-      do {
-        _ = try await self.authService.fetchAccountSettings(accessToken: accessToken)
-        self.clearGeoGarageMessages()
-      } catch {
-        self.handleGeoGarageAuthError(error)
-      }
-    })
-  }
-  
-  private func handleGeoGarageAuthError(_ error: Error) {
-    Logger.network.error("Silent fetch of GeoGarage layers failed: \(error, privacy: .public)")
-    
-    if let authError = error as? AuthError, case .networkError = authError {
-      return // Ignore offline / network issues silently
-    }
-    // `.cancelled`: the calling task was cancelled, not an authentication failure to display.
-    if let authError = error as? AuthError, case .cancelled = authError {
-      return
-    }
-    
-    let appMessage = AppMessage(
-      title: LocalizedStringResource("GeoGarage Auth Error"),
-      detail: .localized("Failed to load layers. Please verify your connection or settings."),
-      severity: .error,
-      category: .geoGarage,
-      intent: .openSettings(target: .geoGarage),
-    )
-    self.messageService.post(appMessage)
-  }
-
-  static let unauthenticatedGeoGarageChartMessageID: UUID = {
-    if let id = UUID(uuidString: "73B1516A-C648-4C9D-9F6F-E8D56A633F2E") {
-      return id
-    }
-    return UUID()
-  }()
-
-  /// Evaluates whether the currently active chart is a remote GeoGarage chart while the user is unauthenticated.
-  /// If so, posts a warning message to guide the user to sign in or choose another chart source.
-  /// When authenticated or when using another chart source, removes the warning.
-  func updateUnauthenticatedGeoGarageWarning() {
-    if case .remoteGeoGarage = currentChartSource,
-       !isGeoGarageAuthenticated,
-       !authService.isDeferredForProtectedData {
-      // Prevent redundant message re-posting and carousel churn if the warning is already displayed
-      if messageService.messages.contains(where: { $0.id == Self.unauthenticatedGeoGarageChartMessageID }) {
-        return
-      }
-      let message = AppMessage(
-        id: Self.unauthenticatedGeoGarageChartMessageID,
-        title: LocalizedStringResource("GeoGarage Sign-In Required"),
-        detail: .localized("Sign in to your GeoGarage account to display online marine charts, or switch to OpenSeaMap in Chart Preferences."),
-        severity: .warning,
-        category: .geoGarage,
-        intent: .openSettings(target: .geoGarage),
-        isDismissable: true
-      )
-      messageService.post(message)
-    } else {
-      messageService.removeMessage(id: Self.unauthenticatedGeoGarageChartMessageID)
-    }
-  }
-  
   // MARK: - Anchor Observation
   
   private func setupAnchorService() {
@@ -1023,74 +792,28 @@ final class ChartViewModel {
   }
   
   // MARK: - Chart State Management
-  
-  /// Changes the active chart source and reconfigures chart limits (bounds, zoom) accordingly.
+
+  /// Changes the active chart source via `ChartCatalogService` and applies default camera bounds if no camera state was saved.
   func switchChartSource(to source: ChartSource) {
-    if let highlighted = highlightedOfflineRegion {
-      let isMatchingSource: Bool
-      if let highlightLayerID = highlighted.layerID {
-        if case .remoteGeoGarage(_, let newLayerID) = source {
-          isMatchingSource = highlightLayerID.caseInsensitiveCompare(newLayerID) == .orderedSame
-        } else {
-          isMatchingSource = false
-        }
-      } else {
-        isMatchingSource = (source == currentChartSource)
-      }
-      if !isMatchingSource {
-        clearOfflineRegionHighlight()
-      }
+    chartCatalogService.selectChartSource(source)
+    if let defaults = chartCatalogService.latestCameraDefaults, defaults.source == source {
+      applyCameraDefaultsIfNeeded(defaults)
     }
-
-    self.currentChartSource = source
-
-    switch source {
-    case .localMBTiles(let url):
-      let fileName = url.deletingPathExtension().lastPathComponent
-      preferencesService.savedChartSource = fileName
-      
-      self.chartLayer = ChartLayer(name: LocalizedStringResource("Marine Raster Chart"), source: source)
-      let metadata = MBTilesHelper.extractMetadata(from: url)
-      if let bounds = metadata.bounds { self.chartBounds = bounds }
-      if let minZ = metadata.minZoom { self.minZoom = minZ }
-      if let maxZ = metadata.maxZoom { self.maxZoom = maxZ }
-      
-      resetToDefaultsIfNeeded(defaultZoom: metadata.defaultZoom ?? 10.0, defaultCenter: metadata.center)
-      self.isOpenSeaMapOverlayEnabled = false
-
-    case .remoteGeoGarage(_, let layerID):
-      preferencesService.savedChartSource = "remoteGeoGarage"
-      preferencesService.savedGeoGarageLayerID = layerID
-      
-      self.chartLayer = ChartLayer(name: LocalizedStringResource("GeoGarage Marine Chart"), source: source)
-      self.chartBounds = nil
-      self.minZoom = 0.0
-      self.maxZoom = 20.0
-      
-      resetToDefaultsIfNeeded(defaultZoom: 10.0, defaultCenter: instrumentDampingService.state?.coordinate)
-      self.isOpenSeaMapOverlayEnabled = false
-      
-    case .openSeaMap:
-      preferencesService.savedChartSource = "openSeaMap"
-      self.chartLayer = ChartLayer(name: LocalizedStringResource("OpenSeaMap"), source: source)
-      self.chartBounds = nil
-      self.minZoom = 0.0
-      self.maxZoom = 18.0
-      
-      resetToDefaultsIfNeeded(defaultZoom: 10.0, defaultCenter: instrumentDampingService.state?.coordinate)
-      self.isOpenSeaMapOverlayEnabled = true
-    }
-
-    updateUnauthenticatedGeoGarageWarning()
   }
-  
+
   /// Applies default chart position settings only if the user hasn't previously saved a camera state.
-  private func resetToDefaultsIfNeeded(defaultZoom: Double, defaultCenter: CLLocationCoordinate2D?) {
-    if preferencesService.savedLatitude == nil {
-      self.zoomLevel = defaultZoom
-      if let center = defaultCenter {
-        self.centerCoordinate = center
-      }
+  private func applyCameraDefaultsIfNeeded(_ defaults: ChartSourceCameraDefaults) {
+    guard preferencesService.savedLatitude == nil else { return }
+    self.zoomLevel = defaults.defaultZoom
+    let fallbackCenter: CLLocationCoordinate2D?
+    switch defaults.source {
+    case .localMBTiles:
+      fallbackCenter = defaults.defaultCenter
+    case .remoteGeoGarage, .openSeaMap:
+      fallbackCenter = defaults.defaultCenter ?? liveVesselCoordinate(from: instrumentDampingService.state)
+    }
+    if let center = fallbackCenter {
+      self.centerCoordinate = center
     }
   }
 
@@ -1418,15 +1141,14 @@ final class ChartViewModel {
     }
   }
 
-  /// Highlights a specific offline chart package boundary on the map and fits the viewport to its bounds.
+  /// Highlights a specific offline chart package boundary in the catalog and frames the viewport to its bounds.
   func highlightOfflineRegion(id: UUID, name: String, bounds: GeographicBoundingBox, layerID: String?) {
-    self.highlightedOfflineRegion = HighlightedOfflineRegion(id: id, name: name, bounds: bounds, layerID: layerID)
-    fitBounds(bounds)
+    chartCatalogService.highlightOfflineRegion(id: id, name: name, bounds: bounds, layerID: layerID)
   }
 
   /// Clears the active offline chart highlight and removes its frame from the map.
   func clearOfflineRegionHighlight() {
-    self.highlightedOfflineRegion = nil
+    chartCatalogService.clearOfflineRegionHighlight()
   }
 
   // MARK: - Saved Tracks
@@ -1574,57 +1296,7 @@ final class ChartViewModel {
       self.chartDirection = Measurement(value: state.direction, unit: UnitAngle.degrees)
     }
   }
-  
-  /// Restores the previously selected chart source upon application launch.
-  /// It verifies file existence in the Documents directory and falls back appropriately.
-  private func loadSavedChartSource() {
-    let savedSource = preferencesService.savedChartSource
-    
-    if savedSource == "remoteGeoGarage", let savedLayerID = preferencesService.savedGeoGarageLayerID {
-      if let clientID = configuration.geoGarageClientID {
-        switchChartSource(to: .remoteGeoGarage(clientID: clientID, layerID: savedLayerID))
-      } else {
-        // Open-source or misconfigured build without GEOGARAGE_CLIENT_ID: never crash or leave
-        // the map without a basemap; fall back cleanly to OpenSeaMap.
-        Logger.chart.warning("Saved GeoGarage chart source cannot be restored because GEOGARAGE_CLIENT_ID is not configured. Falling back to OpenSeaMap.")
-        switchChartSource(to: .openSeaMap)
-      }
-      
-    } else if let savedFileName = savedSource, savedFileName != "localCaasChart" {
-      let fileManager = FileManager.default
-      if let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
-        let chartURL = documentsDirectory
-          .appendingPathComponent("Charts")
-          .appendingPathComponent(savedFileName)
-          .appendingPathExtension("mbtiles")
-        
-        var isUnencryptedSQLite = false
-        if fileManager.fileExists(atPath: chartURL.path),
-           let handle = try? FileHandle(forReadingFrom: chartURL),
-           let header = try? handle.read(upToCount: 16),
-           header == Data("SQLite format 3\0".utf8) {
-          try? handle.close()
-          isUnencryptedSQLite = true
-        }
 
-        if isUnencryptedSQLite {
-          switchChartSource(to: .localMBTiles(url: chartURL))
-        } else if let bundleURL = Bundle.main.url(forResource: savedFileName, withExtension: "mbtiles") {
-          // Fallback to internal app bundle if the chart is a shipped default
-          switchChartSource(to: .localMBTiles(url: bundleURL))
-        } else {
-          switchChartSource(to: .openSeaMap)
-        }
-      } else {
-        switchChartSource(to: .openSeaMap)
-      }
-    } else {
-      switchChartSource(to: .openSeaMap)
-    }
-    
-    loadSavedCameraState()
-  }
-  
   // MARK: - Preferences Observation
   
   private func observePreferences() {

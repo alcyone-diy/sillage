@@ -478,7 +478,7 @@ final class OfflineSelectionViewModelTests: XCTestCase {
   func testStartDownload_withoutAvailableOrSelectedLayer_setsFailedState() {
     let (sut, _, _, _, chartVM, _, _, _) = makeSUT(authenticated: true)
     sut.selectedLayerID = ""
-    chartVM.currentChartSource = nil
+    chartVM.chartCatalogService.clearActiveChartSource()
 
     // Without chart source and without available layers, startDownload(accessToken:customerID:) must fail
     sut.startDownload(accessToken: "token123", customerID: "cust123")

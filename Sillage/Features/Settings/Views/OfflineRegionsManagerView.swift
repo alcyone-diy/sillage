@@ -14,7 +14,8 @@ import OSLog
 struct OfflineRegionsManagerView: View {
   @Environment(AppEnvironment.self) private var appEnvironment
   @Environment(OfflineSelectionViewModel.self) private var offlineSelectionViewModel
-  @Environment(ChartViewModel.self) private var chartViewModel
+  @Environment(ChartCatalogService.self) private var chartCatalogService
+  @Environment(GeoGarageSessionService.self) private var geoGarageSessionService
   @Environment(PanelManagerViewModel.self) private var panelManagerViewModel
   @Environment(\.marineTheme) private var marineTheme
 
@@ -31,7 +32,7 @@ struct OfflineRegionsManagerView: View {
   }
 
   private var isOfflineAreaDisabled: Bool {
-    offlineSelectionViewModel.isSelectionModeActive || !chartViewModel.isOfflineAreaEnabled
+    offlineSelectionViewModel.isSelectionModeActive || !geoGarageSessionService.isOfflineAreaEnabled
   }
 
   var body: some View {
@@ -41,7 +42,7 @@ struct OfflineRegionsManagerView: View {
       } else {
         List {
           if appEnvironment.configuration.isGeoGarageConfigured,
-             let warningReason = chartViewModel.offlineAreaWarningReason {
+             let warningReason = geoGarageSessionService.offlineAreaWarningReason {
             Section {
               OfflineAreaWarningBannerView(reason: warningReason)
             }
@@ -57,13 +58,13 @@ struct OfflineRegionsManagerView: View {
             Section {
               ForEach(group.items) { item in
                 let isEnabled = isMatchingChartSelected(for: item)
-                let isVisible = chartViewModel.highlightedOfflineRegion?.id == item.id
+                let isVisible = chartCatalogService.highlightedOfflineRegion?.id == item.id
                 OfflineChartItemRowView(item: item, isVisible: isVisible)
                   .swipeActions(edge: .leading, allowsFullSwipe: isVisible || isEnabled) {
                     if isVisible {
                       Button {
                         withAnimation {
-                          chartViewModel.clearOfflineRegionHighlight()
+                          chartCatalogService.clearOfflineRegionHighlight()
                         }
                       } label: {
                         Label("Hide from Chart", systemImage: MarineIcon.visibilityOff.rawValue)
@@ -122,9 +123,7 @@ struct OfflineRegionsManagerView: View {
       presenting: itemToDelete
     ) { item in
       Button("Delete", role: .destructive) {
-        Task { @MainActor in
-          await deleteItem(item)
-        }
+        confirmDelete(item)
       }
       Button("Cancel", role: .cancel) {
         itemToDelete = nil
@@ -155,7 +154,7 @@ struct OfflineRegionsManagerView: View {
 
   private func isMatchingChartSelected(for item: OfflineChartItem) -> Bool {
     guard item.geographicBounds != nil else { return false }
-    return chartViewModel.isGeoGarageLayerActive(item.layerID)
+    return geoGarageSessionService.isLayerActive(item.layerID)
   }
 
   private func showOnChart(_ item: OfflineChartItem) {
@@ -164,19 +163,24 @@ struct OfflineRegionsManagerView: View {
       errorMessage = String(localized: "Cannot show offline chart: boundary data is missing.")
       return
     }
-    chartViewModel.highlightOfflineRegion(id: item.id, name: item.displayName, bounds: bounds, layerID: item.layerID)
+    chartCatalogService.highlightOfflineRegion(id: item.id, name: item.displayName, bounds: bounds, layerID: item.layerID)
     panelManagerViewModel.closePanel()
   }
 
-  private func deleteItem(_ item: OfflineChartItem) async {
-    do {
-      try await offlineSelectionViewModel.deleteItem(item)
-      if chartViewModel.highlightedOfflineRegion?.id == item.id {
-        chartViewModel.clearOfflineRegionHighlight()
+  private func confirmDelete(_ item: OfflineChartItem) {
+    let selectionVM = self.offlineSelectionViewModel
+    let catalogService = self.chartCatalogService
+    Task { @MainActor [weak selectionVM, weak catalogService] in
+      guard let selectionVM else { return }
+      do {
+        try await selectionVM.deleteItem(item)
+        if catalogService?.highlightedOfflineRegion?.id == item.id {
+          catalogService?.clearOfflineRegionHighlight()
+        }
+      } catch {
+        Logger.offline.error("Failed to delete offline chart \(item.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        errorMessage = error.localizedDescription
       }
-    } catch {
-      Logger.offline.error("Failed to delete offline chart \(item.displayName, privacy: .public): \(error.localizedDescription, privacy: .public)")
-      errorMessage = error.localizedDescription
     }
   }
 
@@ -202,7 +206,7 @@ struct OfflineRegionsManagerView: View {
         .buttonStyle(MarineButtonStyle(.primary))
       }
     } else {
-      switch chartViewModel.offlineAreaWarningReason {
+      switch geoGarageSessionService.offlineAreaWarningReason {
       case .unauthenticated:
         ContentUnavailableView {
           Label {
@@ -267,7 +271,7 @@ struct OfflineRegionsManagerView: View {
 // MARK: - Subviews
 
 private struct OfflineAreaWarningBannerView: View {
-  let reason: ChartViewModel.OfflineAreaWarningReason
+  let reason: OfflineAreaWarningReason
   @Environment(\.marineTheme) private var marineTheme
 
   private var destination: PanelManagerViewModel.CommandDestination {

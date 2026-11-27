@@ -22,7 +22,9 @@ extension AppEnvironment {
     let waypointService: WaypointService
     let activeNavigationService: ActiveNavigationService
     let instrumentDampingService: InstrumentDampingService<ContinuousClock>
+    let chartCatalogService: ChartCatalogService
     let geoGarageAuthService: GeoGarageAuthService
+    let geoGarageSessionService: GeoGarageSessionService
     let geoGarageLayerRepository: GeoGarageLayerRepository
     let geoGarageDownloadRepository: GeoGarageDownloadRepository
     let geoGaragePackageService: GeoGaragePackageService
