@@ -62,6 +62,7 @@ struct SillageApp: App {
           .environment(container.anchorViewModel)
           .environment(container.trackRecordingService)
           .environment(container.waypointService)
+          .environment(container.routeService)
           .environment(container.activeNavigationService)
           .environment(container.instrumentDampingService)
           .environment(container.chartCatalogService)

@@ -361,6 +361,44 @@ public final class DatabaseManager: Sendable {
       }
     }
 
+    migrator.registerMigration("v15_route") { db in
+      try db.create(table: "route") { t in
+        t.column("id", .text).primaryKey()
+        t.column("name", .text).notNull()
+        t.column("color_hex", .text)
+        t.column("is_visible", .boolean).notNull().defaults(to: true)
+        t.column("created_at_unix", .double).notNull()
+        t.column("updated_at_unix", .double).notNull()
+      }
+      try db.create(index: "idx_route_updated_at_unix", on: "route", columns: ["updated_at_unix"])
+
+      // `waypoint_id` is `ON DELETE SET NULL` (never CASCADE): deleting a waypoint must detach the route point
+      // while keeping its coordinates, so a saved (or active) route is never broken silently.
+      try db.create(table: "route_point") { t in
+        t.column("id", .text).primaryKey()
+        t.column("route_id", .text)
+          .notNull()
+          .references("route", column: "id", onDelete: .cascade)
+        t.column("sort_order", .integer).notNull()
+        t.column("name", .text)
+        t.column("latitude_deg", .double).notNull()
+        t.column("longitude_deg", .double).notNull()
+        t.column("waypoint_id", .text)
+          .references("waypoint", column: "id", onDelete: .setNull)
+
+        t.check(sql: "sort_order >= 0")
+        t.check(sql: "latitude_deg BETWEEN -90 AND 90")
+        t.check(sql: "longitude_deg BETWEEN -180 AND 180")
+      }
+      try db.create(
+        index: "idx_route_point_route_sort_order",
+        on: "route_point",
+        columns: ["route_id", "sort_order"],
+        unique: true
+      )
+      try db.create(index: "idx_route_point_waypoint_id", on: "route_point", columns: ["waypoint_id"])
+    }
+
     return migrator
   }
 }

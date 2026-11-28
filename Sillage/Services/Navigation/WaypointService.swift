@@ -100,6 +100,12 @@ public final class WaypointService {
     _ = try await databaseManager.write { db in
       let record = WaypointRecord(domainModel: waypoint)
       try record.save(db)
+      // Route points linked to this waypoint follow its position and name. Done in the same transaction so a
+      // route never points at a stale position of a waypoint that was just corrected (e.g. a moved buoy).
+      try db.execute(
+        sql: "UPDATE route_point SET name = ?, latitude_deg = ?, longitude_deg = ? WHERE waypoint_id = ?",
+        arguments: [waypoint.name, waypoint.coordinate.latitude, waypoint.coordinate.longitude, waypoint.id]
+      )
       Logger.database.info("Successfully saved waypoint: \(waypoint.id, privacy: .public)")
     }
   }

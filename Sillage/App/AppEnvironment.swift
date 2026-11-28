@@ -74,6 +74,7 @@ final class AppEnvironment {
     let trackRecordingService: TrackRecordingService
     let trackService: TrackService
     let waypointService: WaypointService
+    let routeService: RouteService
     let activeNavigationService: ActiveNavigationService
   }
 
@@ -282,6 +283,7 @@ final class AppEnvironment {
 
     navServices.instrumentDampingService.start()
     await navServices.activeNavigationService.start(legacyDefaults: self.userDefaults)
+    await navServices.routeService.start()
     await chartCatalogService.start()
 
     let geoGarageSessionService = GeoGarageSessionService(
@@ -366,6 +368,7 @@ final class AppEnvironment {
       trackRecordingService: navServices.trackRecordingService,
       trackService: navServices.trackService,
       waypointService: navServices.waypointService,
+      routeService: navServices.routeService,
       activeNavigationService: navServices.activeNavigationService,
       instrumentDampingService: navServices.instrumentDampingService,
       chartCatalogService: chartCatalogService,
@@ -487,6 +490,7 @@ final class AppEnvironment {
     )
     let trackService = TrackService(databaseManager: databaseManager)
     let waypointService = WaypointService(databaseManager: databaseManager)
+    let routeService = RouteService(databaseManager: databaseManager)
     let activeNavigationService = ActiveNavigationService(
       databaseManager: databaseManager,
       instrumentDampingService: instrumentDampingService
@@ -502,6 +506,7 @@ final class AppEnvironment {
       trackRecordingService: trackRecordingService,
       trackService: trackService,
       waypointService: waypointService,
+      routeService: routeService,
       activeNavigationService: activeNavigationService
     )
   }

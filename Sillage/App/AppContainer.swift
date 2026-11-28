@@ -20,6 +20,7 @@ extension AppEnvironment {
     let trackRecordingService: TrackRecordingService
     let trackService: TrackService
     let waypointService: WaypointService
+    let routeService: RouteService
     let activeNavigationService: ActiveNavigationService
     let instrumentDampingService: InstrumentDampingService<ContinuousClock>
     let chartCatalogService: ChartCatalogService
