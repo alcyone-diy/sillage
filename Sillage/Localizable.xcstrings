@@ -126,9 +126,6 @@
     "^[%lld checklist](inflect: true)" : {
 
     },
-    "The current Go To could not be cancelled, so the route was not started." : {
-
-    },
     "⚓️ DRAGGING ANCHOR!" : {
 
     },
@@ -1612,7 +1609,14 @@
 
     },
     "Route navigation, waypoint %lld of %lld" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Route navigation, waypoint %1$lld of %2$lld"
+          }
+        }
+      }
     },
     "Route Not Found" : {
 
@@ -1891,6 +1895,9 @@
     "The application has been closed by iOS. Active services (like tracking or anchor watch) have been stopped." : {
 
     },
+    "The current Go To could not be cancelled, so the route was not started." : {
+
+    },
     "The first leg goes directly from your position to the chosen point." : {
 
     },
@@ -2150,7 +2157,14 @@
 
     },
     "Waypoint %lld of %lld" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Waypoint %1$lld of %2$lld"
+          }
+        }
+      }
     },
     "Waypoint bearings, cross-track error (XTE), ruler measurements, and anchor swing distances use spherical Great Circle trigonometry (R = 6,371 km). Recorded track distances use the WGS-84 ellipsoid, while the COG predictor vector projects along a Mercator rhumb line." : {
 
@@ -2198,7 +2212,14 @@
 
     },
     "WP %lld/%lld" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "WP %1$lld/%2$lld"
+          }
+        }
+      }
     },
     "xctest-dynamic-overlay" : {
 
