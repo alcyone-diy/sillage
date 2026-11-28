@@ -88,7 +88,7 @@ public struct ActiveChecklistListView: View {
               } label: {
                 Label("Reset", systemImage: "arrow.counterclockwise")
               }
-              .tint(.red)
+              .tint(marineTheme.colors.destructive)
             }
             .marineListCell()
           }
@@ -113,7 +113,7 @@ public struct ActiveChecklistListView: View {
               } label: {
                 Label("Delete", systemImage: MarineIcon.delete.rawValue)
               }
-              .tint(.red)
+              .tint(marineTheme.colors.destructive)
             }
             .marineListCell()
           }

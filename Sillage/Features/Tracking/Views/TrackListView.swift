@@ -75,7 +75,7 @@ struct TrackListView: View {
               } label: {
                 Label("Delete", systemImage: MarineIcon.delete.rawValue)
               }
-              .tint(.red)
+              .tint(marineTheme.colors.destructive)
             }
           }
           .animation(.default, value: isVisible)
