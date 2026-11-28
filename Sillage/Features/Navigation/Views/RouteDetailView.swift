@@ -82,22 +82,32 @@ struct RouteDetailView: View {
   private func content(for route: Route) -> some View {
     List {
       nameSection
+      RouteNavigationSection(route: route)
       summarySection(for: route)
       chartSection(for: route)
       pointsSection(for: route)
       legsSection(for: route)
-      actionsSection
-      deleteSection
+      actionsSection(for: route)
+      if !isLocked(route) {
+        deleteSection
+      }
     }
     .listStyle(.insetGrouped)
     .marineListBackground()
     .environment(\.defaultMinListRowHeight, marineTheme.minTouchTarget)
     .toolbar {
       // Reorder handles and delete controls on the points; swipe actions work without edit mode.
-      ToolbarItem(placement: .primaryAction) {
-        EditButton()
+      if !isLocked(route) {
+        ToolbarItem(placement: .primaryAction) {
+          EditButton()
+        }
       }
     }
+  }
+
+  /// The route being sailed: its geometry is frozen (the boat steers by it) until the navigation is stopped.
+  private func isLocked(_ route: Route) -> Bool {
+    routeService.lockedRouteID == route.id
   }
 
   private var nameSection: some View {
@@ -187,7 +197,8 @@ struct RouteDetailView: View {
         }
         .marineListCell()
         // A route keeps at least 2 points: the last two cannot be removed.
-        .deleteDisabled(!viewModel.canRemovePoints)
+        .deleteDisabled(isLocked(route) || !viewModel.canRemovePoints)
+        .moveDisabled(isLocked(route))
       }
       .onMove { offsets, destination in
         viewModel.movePoints(fromOffsets: offsets, toOffset: destination)
@@ -196,15 +207,22 @@ struct RouteDetailView: View {
         viewModel.removePoints(atOffsets: offsets)
       }
 
-      Button {
-        startInsertion(at: route.points.count, in: route)
-      } label: {
-        Label("Add Point at End", systemImage: MarineIcon.add.rawValue)
-          .marineFont(.body)
+      if !isLocked(route) {
+        Button {
+          startInsertion(at: route.points.count, in: route)
+        } label: {
+          Label("Add Point at End", systemImage: MarineIcon.add.rawValue)
+            .marineFont(.body)
+        }
+        .marineListCell()
       }
-      .marineListCell()
     } header: {
       Text("Points").marineSectionHeader()
+    } footer: {
+      if isLocked(route) {
+        Text("This route is being sailed. Stop the navigation to change it.")
+          .marineFont(.caption)
+      }
     }
   }
 
@@ -226,31 +244,38 @@ struct RouteDetailView: View {
         }
         .marineListCell()
         .swipeActions(edge: .leading) {
-          Button {
-            startInsertion(at: leg.toIndex, in: route)
-          } label: {
-            Label("Insert Point", systemImage: MarineIcon.add.rawValue)
+          if !isLocked(route) {
+            Button {
+              startInsertion(at: leg.toIndex, in: route)
+            } label: {
+              Label("Insert Point", systemImage: MarineIcon.add.rawValue)
+            }
+            .tint(marineTheme.colors.primary)
           }
-          .tint(marineTheme.colors.primary)
         }
       }
     } header: {
       Text("Legs").marineSectionHeader()
     } footer: {
-      Text("Swipe a leg to insert a point on it.")
-        .marineFont(.caption)
+      if !isLocked(route) {
+        Text("Swipe a leg to insert a point on it.")
+          .marineFont(.caption)
+      }
     }
   }
 
-  private var actionsSection: some View {
+  private func actionsSection(for route: Route) -> some View {
     Section {
-      Button {
-        viewModel.reverse()
-      } label: {
-        Label("Reverse Route", systemImage: MarineIcon.reverse.rawValue)
-          .marineFont(.body)
+      // Reordering the points is a geometry edit; while sailing, "Reverse Direction" turns the boat around instead.
+      if !isLocked(route) {
+        Button {
+          viewModel.reverse()
+        } label: {
+          Label("Reverse Route", systemImage: MarineIcon.reverse.rawValue)
+            .marineFont(.body)
+        }
+        .marineListCell()
       }
-      .marineListCell()
 
       Button {
         duplicateRoute()

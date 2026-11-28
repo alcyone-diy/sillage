@@ -31,10 +31,18 @@ public struct RouteVisualState: Equatable, Sendable, Identifiable {
   }
 
   /// Maps the visible saved routes (plus the draft being built, if any) to chart visual states.
+  ///
+  /// The route being sailed is drawn even when the user hid it: the boat steers by it, and a bearing line toward an
+  /// isolated point would be meaningless. Its saved `isVisible` preference is left untouched, so it hides again once
+  /// the navigation stops.
   @MainActor
-  public static func makeStates(routes: [Route], draftPoints: [RoutePoint]) -> [RouteVisualState] {
+  public static func makeStates(
+    routes: [Route],
+    draftPoints: [RoutePoint],
+    activeRouteID: String? = nil
+  ) -> [RouteVisualState] {
     var states = routes
-      .filter { $0.isVisible && !$0.points.isEmpty }
+      .filter { ($0.isVisible || $0.id == activeRouteID) && !$0.points.isEmpty }
       .map { route in
         RouteVisualState(
           id: route.id,

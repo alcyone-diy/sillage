@@ -134,7 +134,8 @@ struct MapLibreView: UIViewRepresentable {
       aimingCoordinate: viewModel.calloutViewModel.aimingCoordinate,
       routes: RouteVisualState.makeStates(
         routes: routeService.currentRoutes,
-        draftPoints: viewModel.routeBuilderViewModel.isActive ? viewModel.routeBuilderViewModel.points : []
+        draftPoints: viewModel.routeBuilderViewModel.isActive ? viewModel.routeBuilderViewModel.points : [],
+        activeRouteID: routeService.lockedRouteID
       )
     )
   }

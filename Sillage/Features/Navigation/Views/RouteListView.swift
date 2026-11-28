@@ -35,12 +35,15 @@ struct RouteListView: View {
               RouteRowView(route: route)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-              Button(role: .destructive) {
-                routeToDelete = route
-              } label: {
-                Label("Delete", systemImage: MarineIcon.delete.rawValue)
+              // The route being sailed cannot be deleted: no action rather than one that ends in an error.
+              if route.id != routeService.lockedRouteID {
+                Button(role: .destructive) {
+                  routeToDelete = route
+                } label: {
+                  Label("Delete", systemImage: MarineIcon.delete.rawValue)
+                }
+                .tint(marineTheme.colors.destructive)
               }
-              .tint(marineTheme.colors.destructive)
             }
             .marineListCell()
           }

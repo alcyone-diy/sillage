@@ -106,6 +106,9 @@ struct ContentView: View {
             // Top Marine Dashboard
             marineDashboard
 
+            ActiveRouteStatusView()
+              .padding(.horizontal)
+
             if anchorViewModel.status == .dragging && anchorViewModel.isAlertSilenced {
               AnchoringStatusCapsuleView(anchorViewModel: anchorViewModel) {
                 panelManagerViewModel.openAnchorAlarmPanel()

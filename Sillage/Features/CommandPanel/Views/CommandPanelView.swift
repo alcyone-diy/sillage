@@ -252,6 +252,8 @@ struct CommandPanelView: View {
       RouteListView()
     case .routeDetail(let id):
       RouteDetailContainer(routeID: id, routeService: routeService)
+    case .routeStart(let id):
+      RouteStartView(routeID: id)
     case .trackSessionDetail(let sessionID, let session):
       TrackDetailView(
         sessionID: sessionID,

@@ -35,6 +35,7 @@ public final class PanelManagerViewModel {
     case waypoints
     case routes
     case routeDetail(String)
+    case routeStart(String)
     case trackSessionDetail(sessionID: TrackSession.ID, session: TrackSession? = nil)
     case waypointDetail(String, waypoint: Waypoint? = nil)
     case waypointDraft(CoordinateWrapper)
@@ -87,6 +88,15 @@ public final class PanelManagerViewModel {
   public func openAnchorAlarmPanel() {
     if commandPath.last != .anchorAlarm {
       commandPath.append(.anchorAlarm)
+    }
+    openPanel(.command)
+  }
+
+  /// Opens the command panel directly on a route's screen (from the chart's "WP n/N" badge).
+  public func openRouteDetailPanel(routeID: String) {
+    let destination = CommandDestination.routeDetail(routeID)
+    if commandPath.last != destination {
+      commandPath = [.routes, destination]
     }
     openPanel(.command)
   }

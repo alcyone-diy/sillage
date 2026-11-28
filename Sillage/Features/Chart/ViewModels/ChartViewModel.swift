@@ -125,6 +125,7 @@ final class ChartViewModel {
   private let preferencesService: PreferencesServiceProtocol
   private let waypointService: WaypointService
   private let activeNavigationService: ActiveNavigationService
+  private let activeRouteService: ActiveRouteService
   private let trackService: TrackService
   private let trackRecordingService: TrackRecordingService
   private let anchorService: AnchorService
@@ -351,7 +352,8 @@ final class ChartViewModel {
     trackService: TrackService,
     trackRecordingService: TrackRecordingService,
     waypointService: WaypointService,
-    activeNavigationService: ActiveNavigationService
+    activeNavigationService: ActiveNavigationService,
+    activeRouteService: ActiveRouteService
   ) {
     self.instrumentDampingService = instrumentDampingService
     self.preferencesService = preferencesService
@@ -361,6 +363,7 @@ final class ChartViewModel {
     self.anchorViewModel = anchorViewModel
     self.waypointService = waypointService
     self.activeNavigationService = activeNavigationService
+    self.activeRouteService = activeRouteService
     self.trackService = trackService
     self.trackRecordingService = trackRecordingService
     self.trackingMode = self.preferencesService.lastMapTrackingMode ?? .free
@@ -457,8 +460,11 @@ final class ChartViewModel {
 
   private func observeActiveNavigation(generation: UInt64) {
     let activeNavigationService = self.activeNavigationService
+    let activeRouteService = self.activeRouteService
     withObservationTracking {
       _ = activeNavigationService.activeLeg
+      // Progress changes (auto-advance, Next/Previous, Direct To, reverse) move the target the boat is steering to.
+      _ = activeRouteService.activeRoute
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.isStarted, self.observationGeneration == generation else { return }
@@ -519,6 +525,12 @@ final class ChartViewModel {
   }
   
   private func syncActiveGoToVisualState() {
+    // A route target takes the same visual path as a Go To target (marker + bearing line from the boat).
+    if let resolved = activeRouteService.resolved {
+      self.goToWaypointVisualState = routeTargetVisualState(for: resolved)
+      self.updateBearingLine(state: self.instrumentDampingService.state)
+      return
+    }
     guard let leg = activeNavigationService.activeLeg else {
       self.goToWaypointVisualState = nil
       self.updateBearingLine(state: self.instrumentDampingService.state)
@@ -526,6 +538,35 @@ final class ChartViewModel {
     }
     self.goToWaypointVisualState = resolvedVisualState(for: leg.waypoint)
     self.updateBearingLine(state: self.instrumentDampingService.state)
+  }
+
+  private func routeTargetVisualState(for resolved: ResolvedActiveRoute) -> WaypointVisualState {
+    WaypointVisualState(
+      id: resolved.target.id,
+      name: resolved.target.displayName(ordinal: resolved.targetPosition),
+      coordinate: resolved.target.coordinate,
+      colorHex: resolved.route.validDisplayColorHex,
+      isDraft: false
+    )
+  }
+
+  /// Frames the boat and the waypoint it is heading for after the user starts a route (never on cold-start
+  /// restoration, so the saved camera and tracking mode stay intact).
+  func frameActiveRouteLeg() {
+    guard let resolved = activeRouteService.resolved else { return }
+    let target = resolved.target.coordinate
+    self.trackingMode = .free
+    self.preferencesService.lastMapTrackingMode = .free
+
+    if let boatCoordinate = liveVesselCoordinate(from: instrumentDampingService.state) {
+      emitCameraMove(.fitBounds(
+        bounds: GeographicBoundingBox.enclosing(target, boatCoordinate),
+        padding: MarineTheme.navigationTargetFramingPadding,
+        animated: true
+      ))
+    } else {
+      emitCameraMove(.center(coordinate: target, zoom: nil, heading: nil))
+    }
   }
 
   /// Frames the viewport onto the newly activated GoTo leg when triggered by an explicit user command.

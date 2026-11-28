@@ -36,6 +36,11 @@ enum MarineIcon: String {
     case record = "record.circle"
     case ruler = "ruler"
     case copy = "doc.on.doc"
+    case start = "play.fill"
+    case stop = "stop.fill"
+    case nextWaypoint = "forward.end.fill"
+    case previousWaypoint = "backward.end.fill"
+    case directTo = "location.north.line"
     
     // UI Elements
     case select = "checkmark.circle"

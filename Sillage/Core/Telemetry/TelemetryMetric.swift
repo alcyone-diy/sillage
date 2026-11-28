@@ -17,6 +17,7 @@ public enum TelemetryMetric: String, Codable, CaseIterable, Identifiable, Sendab
   case btw
   case rng
   case xte
+  case ttg
   case battery
 
   public var id: String { rawValue }
@@ -29,6 +30,7 @@ public enum TelemetryMetric: String, Codable, CaseIterable, Identifiable, Sendab
     case .btw: return LocalizedStringResource("BTW")
     case .rng: return LocalizedStringResource("RNG")
     case .xte: return LocalizedStringResource("XTE")
+    case .ttg: return LocalizedStringResource("TTG")
     case .battery: return LocalizedStringResource("BATTERY")
     }
   }

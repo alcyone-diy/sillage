@@ -19,6 +19,7 @@ import SwiftUI
 public struct VitalTelemetryHUD: View {
   @Environment(InstrumentDampingService<ContinuousClock>.self) private var instrumentDampingService: InstrumentDampingService<ContinuousClock>?
   @Environment(ActiveNavigationService.self) private var activeNavigationService: ActiveNavigationService?
+  @Environment(ActiveRouteService.self) private var activeRouteService: ActiveRouteService?
   @Environment(PreferencesService.self) private var preferencesService
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.locale) private var locale
@@ -222,6 +223,23 @@ public struct VitalTelemetryHUD: View {
     .shadow(color: Color.black.opacity(0.2), radius: MarineTheme.Metrics.shadowRadius * 2, x: 0, y: MarineTheme.Metrics.shadowOffset)
   }
 
+  /// The route being sailed drives BTW / RNG / XTE; otherwise the Go To leg does (only one of them is ever active).
+  private var isRouteActive: Bool {
+    activeRouteService?.activeRoute != nil
+  }
+
+  private var bearingToWaypoint: Measurement<UnitAngle>? {
+    isRouteActive ? activeRouteService?.bearingToWaypoint : activeNavigationService?.bearingToWaypoint
+  }
+
+  private var rangeToWaypoint: Measurement<UnitLength>? {
+    isRouteActive ? activeRouteService?.rangeToWaypoint : activeNavigationService?.rangeToWaypoint
+  }
+
+  private var crossTrackError: Measurement<UnitLength>? {
+    isRouteActive ? activeRouteService?.crossTrackError : activeNavigationService?.crossTrackError
+  }
+
   private var telemetryItems: [MarineTelemetryItem] {
     preferencesService.activeTelemetryMetrics.map { createTelemetryItem(for: $0) }
   }
@@ -246,18 +264,24 @@ public struct VitalTelemetryHUD: View {
       return MarineTelemetryItem(id: metric.id, label: metric.label, value: string, isPlaceholder: value == nil)
 
     case .btw:
-      let value = activeNavigationService?.bearingToWaypoint
+      let value = bearingToWaypoint
       let string = value?.marineBearingFormatted ?? "---"
       return MarineTelemetryItem(id: metric.id, label: metric.label, value: string, isPlaceholder: value == nil)
 
     case .rng:
-      let value = activeNavigationService?.rangeToWaypoint
+      let value = rangeToWaypoint
       let string = value?.marineContextualDistanceFormatted(locale: locale) ?? "---"
       return MarineTelemetryItem(id: metric.id, label: metric.label, value: string, isPlaceholder: value == nil)
 
     case .xte:
-      let value = activeNavigationService?.crossTrackError
+      let value = crossTrackError
       let string = value?.marineCrossTrackFormatted ?? "---"
+      return MarineTelemetryItem(id: metric.id, label: metric.label, value: string, isPlaceholder: value == nil)
+
+    case .ttg:
+      // Only a route computes TTG (from VMG); a Go To leg has none.
+      let value = activeRouteService?.timeToGo
+      let string = value?.marineTimeToGoFormatted ?? "---"
       return MarineTelemetryItem(id: metric.id, label: metric.label, value: string, isPlaceholder: value == nil)
 
     case .battery:

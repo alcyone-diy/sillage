@@ -22,6 +22,7 @@ extension AppEnvironment {
     let waypointService: WaypointService
     let routeService: RouteService
     let activeNavigationService: ActiveNavigationService
+    let activeRouteService: ActiveRouteService
     let instrumentDampingService: InstrumentDampingService<ContinuousClock>
     let chartCatalogService: ChartCatalogService
     let geoGarageAuthService: GeoGarageAuthService
@@ -40,6 +41,7 @@ extension AppEnvironment {
     let activeTrackViewModel: ActiveTrackViewModel
     let barometerViewModel: BarometerViewModel
     let anchorViewModel: AnchorViewModel
+    let activeRouteAlertViewModel: ActiveRouteAlertViewModel
     let permissionService: PermissionService
     let offlineSelectionViewModel: OfflineSelectionViewModel
     let networkMonitorService: NetworkMonitorService

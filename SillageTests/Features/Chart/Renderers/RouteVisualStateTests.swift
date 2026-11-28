@@ -49,6 +49,22 @@ struct RouteVisualStateTests {
     #expect(states[1].colorHex == RouteVisualState.draftColorHex)
   }
 
+  @Test("The route being sailed is drawn even when hidden; other hidden routes stay hidden")
+  func makeStatesDrawsHiddenActiveRoute() {
+    let routes = [
+      makeRoute(id: "active-hidden", isVisible: false),
+      makeRoute(id: "other-hidden", isVisible: false),
+      makeRoute(id: "shown")
+    ]
+
+    let sailing = RouteVisualState.makeStates(routes: routes, draftPoints: [], activeRouteID: "active-hidden")
+    #expect(Set(sailing.map(\.id)) == ["active-hidden", "shown"])
+
+    // Once the navigation stops, the saved preference applies again.
+    let stopped = RouteVisualState.makeStates(routes: routes, draftPoints: [], activeRouteID: nil)
+    #expect(stopped.map(\.id) == ["shown"])
+  }
+
   @Test("No routes and no draft produce no visual state")
   func makeStatesEmpty() {
     #expect(RouteVisualState.makeStates(routes: [], draftPoints: []).isEmpty)

@@ -27,6 +27,7 @@ extension ChartViewModel {
     trackRecordingService: TrackRecordingService? = nil,
     waypointService: WaypointService? = nil,
     activeNavigationService: ActiveNavigationService? = nil,
+    activeRouteService: ActiveRouteService? = nil,
     chartCatalogService: ChartCatalogService? = nil,
     geoGarageSessionService: GeoGarageSessionService? = nil,
     messageService: MessageService? = nil,
@@ -49,6 +50,12 @@ extension ChartViewModel {
     let resolvedWaypointService = waypointService ?? WaypointService(databaseManager: db)
     let resolvedActiveNavigationService = activeNavigationService ?? ActiveNavigationService(
       databaseManager: db,
+      instrumentDampingService: instrumentDampingService
+    )
+    let resolvedActiveRouteService = activeRouteService ?? ActiveRouteService(
+      databaseManager: db,
+      routeService: RouteService(databaseManager: db),
+      activeNavigationService: resolvedActiveNavigationService,
       instrumentDampingService: instrumentDampingService
     )
     let resolvedCatalogService = chartCatalogService ?? ChartCatalogService(
@@ -79,7 +86,8 @@ extension ChartViewModel {
       trackService: resolvedTrackService,
       trackRecordingService: resolvedTrackRecordingService,
       waypointService: resolvedWaypointService,
-      activeNavigationService: resolvedActiveNavigationService
+      activeNavigationService: resolvedActiveNavigationService,
+      activeRouteService: resolvedActiveRouteService
     )
     // Mirrors the app bootstrap; pass `autoStart: false` to exercise the pure-init contract.
     if autoStart {

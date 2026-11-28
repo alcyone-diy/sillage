@@ -26,6 +26,9 @@
     "%@ needs location access to accurately log your voyage and compute statistics." : {
 
     },
+    "%@ reached" : {
+
+    },
     "%@ requires access to your GPS to display your vessel's position on the chart." : {
 
     },
@@ -104,6 +107,16 @@
     "%lld." : {
 
     },
+    "%lld. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld. %2$@"
+          }
+        }
+      }
+    },
     "%lld%%" : {
 
     },
@@ -111,6 +124,9 @@
 
     },
     "^[%lld checklist](inflect: true)" : {
+
+    },
+    "The current Go To could not be cancelled, so the route was not started." : {
 
     },
     "⚓️ DRAGGING ANCHOR!" : {
@@ -153,6 +169,9 @@
 
     },
     "A rapid pressure drop has been detected. Prepare for worsening conditions." : {
+
+    },
+    "A route is being sailed. Stop it before starting a Go To." : {
 
     },
     "A route needs at least 2 points." : {
@@ -639,6 +658,12 @@
     "DIR" : {
 
     },
+    "Direct To" : {
+
+    },
+    "Direction" : {
+
+    },
     "DISARM ANCHOR" : {
 
     },
@@ -874,6 +899,9 @@
     "Finish" : {
 
     },
+    "First to Last" : {
+
+    },
     "Format" : {
 
     },
@@ -993,6 +1021,12 @@
     "Haversine Sphere (R = 6,371 km)" : {
 
     },
+    "Head for" : {
+
+    },
+    "Heading to %@" : {
+
+    },
     "Heavy Weather & Reefing" : {
 
     },
@@ -1106,6 +1140,9 @@
 
     },
     "Lash down dinghy, stow loose gear, and secure galley equipment." : {
+
+    },
+    "Last to First" : {
 
     },
     "Legal" : {
@@ -1274,6 +1311,12 @@
 
     },
     "Next point snaps to %@" : {
+
+    },
+    "Next Waypoint" : {
+
+    },
+    "Next: %@" : {
 
     },
     "No active recording to stop." : {
@@ -1469,6 +1512,9 @@
     "Pressure" : {
 
     },
+    "Previous Waypoint" : {
+
+    },
     "Propeller Safety & Engine" : {
 
     },
@@ -1514,6 +1560,12 @@
     "Reorder" : {
 
     },
+    "Replace" : {
+
+    },
+    "Replace Current Navigation?" : {
+
+    },
     "Requesting" : {
 
     },
@@ -1530,6 +1582,9 @@
 
     },
     "Retry" : {
+
+    },
+    "Reverse Direction" : {
 
     },
     "Reverse Route" : {
@@ -1550,7 +1605,13 @@
     "Route" : {
 
     },
+    "Route complete" : {
+
+    },
     "Route name" : {
+
+    },
+    "Route navigation, waypoint %lld of %lld" : {
 
     },
     "Route Not Found" : {
@@ -1735,6 +1796,9 @@
     "Start engine; confirm trailing lines are clear of propeller." : {
 
     },
+    "Start Route" : {
+
+    },
     "Start Time" : {
 
     },
@@ -1752,6 +1816,9 @@
         }
       }
     },
+    "Starting this route stops the navigation in progress." : {
+
+    },
     "Step title" : {
 
     },
@@ -1759,6 +1826,9 @@
 
     },
     "Stop" : {
+
+    },
+    "Stop Route" : {
 
     },
     "Stop Track Recording" : {
@@ -1821,6 +1891,9 @@
     "The application has been closed by iOS. Active services (like tracking or anchor watch) have been stopped." : {
 
     },
+    "The first leg goes directly from your position to the chosen point." : {
+
+    },
     "The point cannot be placed at that position in the route." : {
 
     },
@@ -1828,6 +1901,9 @@
 
     },
     "The provided URL is not a valid file." : {
+
+    },
+    "The route cannot be started from that point." : {
 
     },
     "The underlying .mbtiles file is missing or unreachable in local storage. You can delete this orphaned record." : {
@@ -1860,7 +1936,13 @@
     "This checklist no longer exists." : {
 
     },
+    "This route is being sailed. Stop the navigation to change it." : {
+
+    },
     "This step no longer exists in the checklist." : {
+
+    },
+    "This waypoint belongs to the route being sailed and cannot be moved. Stop the navigation first." : {
 
     },
     "This will clear your current progress on \"%@\"." : {
@@ -1954,6 +2036,9 @@
           }
         }
       }
+    },
+    "TTG" : {
+
     },
     "Tuck in reef 1 or 2 before boat becomes over-canvassed." : {
 
@@ -2064,10 +2149,16 @@
     "Waypoint" : {
 
     },
+    "Waypoint %lld of %lld" : {
+
+    },
     "Waypoint bearings, cross-track error (XTE), ruler measurements, and anchor swing distances use spherical Great Circle trigonometry (R = 6,371 km). Recorded track distances use the WGS-84 ellipsoid, while the COG predictor vector projects along a Mercator rhumb line." : {
 
     },
     "Waypoint Description (Optional)" : {
+
+    },
+    "Waypoint in Use" : {
 
     },
     "Waypoint Name" : {
@@ -2104,6 +2195,9 @@
 
     },
     "Wintering & Maintenance" : {
+
+    },
+    "WP %lld/%lld" : {
 
     },
     "xctest-dynamic-overlay" : {

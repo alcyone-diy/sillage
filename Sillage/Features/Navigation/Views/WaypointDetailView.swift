@@ -25,6 +25,7 @@ struct WaypointDetailView: View {
   
   @State private var showDeleteConfirmation = false
   @State private var showMoveConfirmation = false
+  @State private var showActiveRouteBlock = false
   
   var body: some View {
     VStack(spacing: 0) {
@@ -260,6 +261,11 @@ struct WaypointDetailView: View {
     } message: {
       Text(deleteMessage)
     }
+    .alert("Waypoint in Use", isPresented: $showActiveRouteBlock) {
+      Button("OK", role: .cancel) { }
+    } message: {
+      Text("This waypoint belongs to the route being sailed and cannot be moved. Stop the navigation first.")
+    }
     .confirmationDialog("Move Waypoint?", isPresented: $showMoveConfirmation, titleVisibility: .visible) {
       Button("Move in Routes Too") {
         save(detachingRoutePoints: false)
@@ -352,7 +358,12 @@ struct WaypointDetailView: View {
 
   /// Moving a waypoint used by routes is never silent: the user chooses whether those routes follow it.
   private func requestSave() {
+    // A mark of the route being sailed stays put: the boat is steering to it.
     if let id = viewModel.editingWaypointID,
+       viewModel.hasMovedFromSavedPosition,
+       routeService.isWaypointInLockedRoute(id) {
+      showActiveRouteBlock = true
+    } else if let id = viewModel.editingWaypointID,
        viewModel.hasMovedFromSavedPosition,
        !routeService.routes(using: id).isEmpty {
       showMoveConfirmation = true
