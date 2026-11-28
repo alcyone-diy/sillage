@@ -309,6 +309,8 @@ final class AppEnvironment {
       waypointService: navServices.waypointService,
       activeNavigationService: navServices.activeNavigationService
     )
+    // Streams/observations start here (never in `init`) so the ViewModel stays pure and testable.
+    chartViewModel.start()
     let activeTrackViewModel = ActiveTrackViewModel(
       trackRecordingService: navServices.trackRecordingService,
       permissionService: navServices.permissionService

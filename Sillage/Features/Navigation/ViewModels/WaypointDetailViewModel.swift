@@ -96,7 +96,7 @@ public final class WaypointDetailViewModel {
         visibilitySaveTask = nil
       }
       guard !isSuppressingDraftUpdates else { return }
-      onStateChanged?()
+      publishEditPreview()
     }
   }
   
@@ -132,9 +132,6 @@ public final class WaypointDetailViewModel {
   private var exactLatitude: CLLocationDegrees?
   private var exactLongitude: CLLocationDegrees?
   
-  @ObservationIgnored
-  public var onStateChanged: (@MainActor () -> Void)?
-
   @ObservationIgnored
   internal var persistWaypointHandler: (@MainActor (Waypoint) async throws -> Void)?
   
@@ -348,7 +345,6 @@ public final class WaypointDetailViewModel {
     if editingWaypointID == nil, let draftID {
       guard let coordinate = currentCoordinate else {
         waypointService.setDraftWaypoint(nil)
-        onStateChanged?()
         return
       }
       
@@ -362,9 +358,32 @@ public final class WaypointDetailViewModel {
         coordinate: coordinate
       )
       waypointService.setDraftWaypoint(draft)
+      return
     }
-    
-    onStateChanged?()
+
+    publishEditPreview()
+  }
+
+  /// Publishes the unsaved state of an existing waypoint so the chart previews it live.
+  /// Invalid coordinates (mid-typing DMS) keep the last valid preview instead of jumping.
+  private func publishEditPreview() {
+    guard let waypointID = editingWaypointID, let coordinate = currentCoordinate else { return }
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    waypointService.setEditPreview(
+      WaypointEditPreview(
+        waypointID: waypointID,
+        name: trimmed.isEmpty ? (originalWaypoint?.name ?? "") : trimmed,
+        coordinate: coordinate,
+        colorHex: color.hexString ?? originalWaypoint?.validDisplayColorHex,
+        isVisible: isVisible
+      )
+    )
+  }
+
+  /// Ends the live preview (called when the editing session is dismissed) so the chart falls back to persisted values.
+  public func endEditPreview() {
+    guard let waypointID = editingWaypointID else { return }
+    waypointService.clearEditPreview(for: waypointID)
   }
 
   public func cancelDraft() {

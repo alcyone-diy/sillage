@@ -38,6 +38,16 @@ final class AppViewModel {
   
   var waypointDraft: CoordinateWrapper?
 
+  /// Owns the waypoint editor across sheet/panel transitions and map position adjustment.
+  /// Why here: the chart only needs the decoupled `WaypointEditPreview` published on `WaypointService`,
+  /// so `ChartViewModel` must never hold a reference to another ViewModel.
+  var activeWaypointDetailViewModel: WaypointDetailViewModel? {
+    didSet {
+      guard oldValue !== activeWaypointDetailViewModel else { return }
+      oldValue?.endEditPreview()
+    }
+  }
+
   var pendingNotificationIntent: NotificationIntent?
 
   var isGloveModeEnabled: Bool {
@@ -63,6 +73,22 @@ final class AppViewModel {
     self.chartImportService = chartImportService ?? ChartImportService()
     self.anchorService = anchorService
     self.isGloveModeEnabled = preferencesService.gloveModeEnabled
+  }
+
+  /// Prepares and owns a fresh `WaypointDetailViewModel` for a new waypoint draft session.
+  /// Owned here so the draft survives map position adjustment without duplicating state in a lazy SwiftUI container.
+  @discardableResult
+  func prepareWaypointDraftViewModel(
+    for item: CoordinateWrapper,
+    waypointService: WaypointService
+  ) -> WaypointDetailViewModel {
+    let newVM = WaypointDetailViewModel(
+      waypointService: waypointService,
+      defaultName: item.defaultName,
+      initialCoordinate: item.coordinate
+    )
+    activeWaypointDetailViewModel = newVM
+    return newVM
   }
 
   func handleIncomingURL(_ url: URL) {

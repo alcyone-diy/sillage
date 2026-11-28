@@ -254,7 +254,7 @@ struct CommandPanelView: View {
         waypoint: waypoint
       )
     case .waypointDraft:
-      if let draftViewModel = chartViewModel.activeWaypointDetailViewModel {
+      if let draftViewModel = appViewModel.activeWaypointDetailViewModel {
         WaypointDetailView(
           viewModel: draftViewModel,
           onModifyPositionRequested: {
@@ -335,7 +335,7 @@ struct CommandPanelView: View {
   private func startDraftPositionAdjustment(for draftViewModel: WaypointDetailViewModel) {
     let panelViewModel = viewModel
     chartViewModel.startWaypointPositionAdjustment(
-      viewModel: draftViewModel,
+      initialCoordinate: draftViewModel.currentCoordinate,
       onCancel: { [weak panelViewModel] in
         panelViewModel?.resumePanel()
       },

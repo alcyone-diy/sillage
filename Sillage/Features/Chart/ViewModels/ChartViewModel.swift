@@ -40,18 +40,6 @@ final class ChartViewModel {
     chartCatalogService.currentChartSource
   }
 
-  var chartBounds: MBTilesBounds? {
-    chartCatalogService.chartBounds
-  }
-
-  var maxZoom: Double? {
-    chartCatalogService.maxZoom
-  }
-
-  var minZoom: Double? {
-    chartCatalogService.minZoom
-  }
-
   var availableGeoGarageLayers: [GeoGarageLayer] {
     geoGarageSessionService.availableLayers
   }
@@ -112,9 +100,6 @@ final class ChartViewModel {
     waypointService.draftWaypoint?.id
   }
   var bearingLineVisualState: BearingLineVisualState?
-  var goToWaypointID: String? {
-    activeNavigationService.goToWaypointID
-  }
   var anchorVisualState: AnchorVisualState?
   var offlineMaskVisualState: OfflineMaskVisualState?
   var offlineRegionScreenLabels: [OfflineRegionScreenLabel] = []
@@ -167,15 +152,6 @@ final class ChartViewModel {
   }
 
   public var waypointAdjustmentSession: WaypointPositionAdjustmentSession?
-  public var activeWaypointDetailViewModel: WaypointDetailViewModel? {
-    didSet {
-      oldValue?.onStateChanged = nil
-      activeWaypointDetailViewModel?.onStateChanged = { [weak self] in
-        self?.refreshWaypoints()
-      }
-      refreshWaypoints()
-    }
-  }
   
   /// TaskCancellable wrappers ensure that async tasks are automatically cancelled
   /// when the ViewModel is deallocated, adhering to Swift 6 strict concurrency rules
@@ -194,6 +170,13 @@ final class ChartViewModel {
 
   private var maskCalculationTask: TaskCancellable?
   private var displayedTrackObservationTask: TaskCancellable?
+
+  // MARK: - Lifecycle State
+
+  @ObservationIgnored private var isStarted = false
+  /// `withObservationTracking` cannot be cancelled directly; every loop captures the generation it was started in
+  /// and bails out when `stop()` / `start()` has bumped it, preventing duplicate parallel loops after a restart.
+  @ObservationIgnored private var observationGeneration: UInt64 = 0
   
   // MARK: - Throttled Camera Updates
   
@@ -324,7 +307,7 @@ final class ChartViewModel {
 
   // MARK: - Camera Multicast Stream
   
-  private var cameraMoveContinuations: [UUID: AsyncStream<CameraMoveEvent>.Continuation] = [:]
+  @ObservationIgnored private var cameraMoveContinuations: [UUID: AsyncStream<CameraMoveEvent>.Continuation] = [:]
   
   /// Exposes a multicast stream for camera events.
   /// Multiple UI components (like MapLibreView) can subscribe to this stream to react to pan/zoom commands.
@@ -370,16 +353,61 @@ final class ChartViewModel {
     self.trackRecordingService = trackRecordingService
     self.trackingMode = self.preferencesService.lastMapTrackingMode ?? .free
 
+    // Pure init: only synchronous in-memory state (no Task, no observation, no stream subscription).
+    // Camera state is restored here so the first rendered frame is already correct (zero flicker).
     if let initialCameraDefaults = chartCatalogService.latestCameraDefaults {
       applyCameraDefaultsIfNeeded(initialCameraDefaults)
     }
     loadSavedCameraState()
+  }
+
+  // MARK: - Lifecycle
+
+  /// Starts every stream and observation loop. Idempotent; call once from the app bootstrap.
+  func start() {
+    guard !isStarted else { return }
+    isStarted = true
+    observationGeneration &+= 1
+    let generation = observationGeneration
+
     setupCatalogStreams()
     setupInstrumentTask()
-    setupWaypointService()
-    setupAnchorService()
+    setupWaypointService(generation: generation)
+    setupAnchorService(generation: generation)
     setupTrackRecordingService()
-    observePreferences()
+    observePreferences(generation: generation)
+    if let displayedTrackSessionID {
+      setupDisplayedTrackObservation(sessionID: displayedTrackSessionID)
+    }
+  }
+
+  /// Cancels every task and invalidates pending observation loops.
+  /// Camera subscribers (`cameraMoveStream`) are owned by the UI and stay registered across a restart.
+  func stop() {
+    observationGeneration &+= 1
+    isStarted = false
+    instrumentTask?.cancel()
+    instrumentTask = nil
+    highlightRequestsTask?.cancel()
+    highlightRequestsTask = nil
+    cameraDefaultsTask?.cancel()
+    cameraDefaultsTask = nil
+    navigationActivationTask?.cancel()
+    navigationActivationTask = nil
+    waypointsObservationTask?.cancel()
+    waypointsObservationTask = nil
+    anchorObservationTask?.cancel()
+    anchorObservationTask = nil
+    finalizedTrackSessionsTask?.cancel()
+    finalizedTrackSessionsTask = nil
+    displayedTrackObservationTask?.cancel()
+    displayedTrackObservationTask = nil
+    maskCalculationTask?.cancel()
+    maskCalculationTask = nil
+    centerCoordinateThrottleTask?.cancel()
+    centerCoordinateThrottleTask = nil
+    mapScaleThrottleTask?.cancel()
+    mapScaleThrottleTask = nil
   }
 
   // MARK: - Data Observation & Management
@@ -402,7 +430,7 @@ final class ChartViewModel {
     })
   }
   
-  private func setupWaypointService() {
+  private func setupWaypointService(generation: UInt64) {
     // Initial handling (restores GoTo visual state without overriding saved camera or tracking mode)
     handleWaypointsChange(
       waypoints: waypointService.currentWaypoints,
@@ -410,20 +438,20 @@ final class ChartViewModel {
     )
     syncActiveGoToVisualState()
 
-    observeActiveNavigation()
+    observeActiveNavigation(generation: generation)
     setupNavigationActivationTask()
-    observeWaypointsList()
+    observeWaypointsList(generation: generation)
   }
 
-  private func observeActiveNavigation() {
+  private func observeActiveNavigation(generation: UInt64) {
     let activeNavigationService = self.activeNavigationService
     withObservationTracking {
       _ = activeNavigationService.activeLeg
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
-        guard let self = self else { return }
+        guard let self, self.isStarted, self.observationGeneration == generation else { return }
         self.syncActiveGoToVisualState()
-        self.observeActiveNavigation()
+        self.observeActiveNavigation(generation: generation)
       }
     }
   }
@@ -438,35 +466,33 @@ final class ChartViewModel {
     })
   }
 
-  private func observeWaypointsList() {
+  private func observeWaypointsList(generation: UInt64) {
     let waypointService = self.waypointService
     withObservationTracking {
       _ = waypointService.currentWaypoints
       _ = waypointService.draftWaypoint
+      _ = waypointService.editPreview
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
-        guard let self = self else { return }
+        guard let self, self.isStarted, self.observationGeneration == generation else { return }
         self.handleWaypointsChange(
           waypoints: self.waypointService.currentWaypoints,
           draftWaypoint: self.waypointService.draftWaypoint
         )
-        self.observeWaypointsList()
+        self.observeWaypointsList(generation: generation)
       }
     }
   }
   
-  /// Observes finalized track sessions via native NotificationCenter async stream.
+  /// Observes finalized track sessions via the typed multicast stream of `TrackRecordingService`.
   /// Automatically loads and renders newly saved tracks onto the chart in a decoupled, data-driven manner.
   private func setupTrackRecordingService() {
     finalizedTrackSessionsTask?.cancel()
+    // Subscribe synchronously so a session finalized right after `start()` is never missed.
+    let stream = trackRecordingService.finalizedSessionsStream
     self.finalizedTrackSessionsTask = TaskCancellable(Task { @MainActor [weak self] in
-      for await notification in NotificationCenter.default.notifications(named: .trackRecordingDidFinalize) {
+      for await sessionID in stream {
         guard !Task.isCancelled, let self else { break }
-        if let sender = notification.object as? AnyObject,
-           sender !== (self.trackRecordingService as AnyObject) {
-          continue
-        }
-        guard let sessionID = notification.userInfo?["sessionID"] as? String else { continue }
         do {
           try await self.loadAndDisplaySavedTrack(
             sessionID: sessionID,
@@ -525,17 +551,15 @@ final class ChartViewModel {
     )
   }
 
-  /// Resolves the current visual state for a waypoint, merging any in-flight edits
-  /// from an active `WaypointDetailViewModel` session prior to database persistence.
+  /// Resolves the current visual state for a waypoint, merging any in-flight edit
+  /// published as a `WaypointEditPreview` prior to database persistence.
   private func resolvedVisualState(for waypoint: Waypoint) -> WaypointVisualState {
-    if let activeVM = activeWaypointDetailViewModel, activeVM.editingWaypointID == waypoint.id {
-      let trimmed = activeVM.name.trimmingCharacters(in: .whitespacesAndNewlines)
-      let resolvedName = trimmed.isEmpty ? waypoint.name : trimmed
+    if let preview = waypointService.editPreview, preview.waypointID == waypoint.id {
       return WaypointVisualState(
         id: waypoint.id,
-        name: resolvedName,
-        coordinate: activeVM.currentCoordinate ?? waypoint.coordinate,
-        colorHex: activeVM.color.hexString ?? waypoint.validDisplayColorHex,
+        name: preview.name,
+        coordinate: preview.coordinate,
+        colorHex: preview.colorHex ?? waypoint.validDisplayColorHex,
         isDraft: false
       )
     }
@@ -551,8 +575,8 @@ final class ChartViewModel {
   private func handleWaypointsChange(waypoints: [Waypoint], draftWaypoint: Waypoint? = nil) {
     var states = waypoints.compactMap { waypoint -> WaypointVisualState? in
       let isVisible: Bool
-      if let activeVM = activeWaypointDetailViewModel, activeVM.editingWaypointID == waypoint.id {
-        isVisible = activeVM.isVisible
+      if let preview = waypointService.editPreview, preview.waypointID == waypoint.id {
+        isVisible = preview.isVisible
       } else {
         isVisible = waypoint.isVisible
       }
@@ -600,7 +624,7 @@ final class ChartViewModel {
 
   // MARK: - Anchor Observation
   
-  private func setupAnchorService() {
+  private func setupAnchorService(generation: UInt64) {
     anchorObservationTask = TaskCancellable(Task { [weak self] in
       // Process initial state safely without persistent strong capture
       self?.handleAnchorStateChange()
@@ -613,10 +637,10 @@ final class ChartViewModel {
       }
     })
     
-    observeAnchorSetupMode()
+    observeAnchorSetupMode(generation: generation)
   }
 
-  private func observeAnchorSetupMode() {
+  private func observeAnchorSetupMode(generation: UInt64) {
     let anchorViewModel = self.anchorViewModel
     withObservationTracking {
       _ = anchorViewModel.isDisplayingSetupVisuals
@@ -624,9 +648,9 @@ final class ChartViewModel {
       _ = anchorViewModel.anchorCoordinate
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
-        guard let self = self else { return }
+        guard let self, self.isStarted, self.observationGeneration == generation else { return }
         self.handleAnchorStateChange()
-        self.observeAnchorSetupMode()
+        self.observeAnchorSetupMode(generation: generation)
       }
     }
   }
@@ -1049,30 +1073,14 @@ final class ChartViewModel {
 
   // MARK: - Waypoint Position Adjustment Actions
 
-  /// Prepares and owns a fresh `WaypointDetailViewModel` for a new waypoint draft session.
-  /// ChartViewModel owns this lifecycle so the draft survives map position adjustment without
-  /// duplicating state inside a lazy SwiftUI container.
-  @discardableResult
-  public func prepareWaypointDraftViewModel(
-    for item: CoordinateWrapper,
-    waypointService: WaypointService
-  ) -> WaypointDetailViewModel {
-    let newVM = WaypointDetailViewModel(
-      waypointService: waypointService,
-      defaultName: item.defaultName,
-      initialCoordinate: item.coordinate
-    )
-    self.activeWaypointDetailViewModel = newVM
-    return newVM
-  }
-
+  /// Starts the on-map position adjustment. The editor stays decoupled: it passes its current coordinate
+  /// and receives the picked one through `onConfirm` (full `CLLocationDegrees` precision, no rounding here).
   public func startWaypointPositionAdjustment(
-    viewModel: WaypointDetailViewModel,
+    initialCoordinate: CLLocationCoordinate2D?,
     onCancel: @MainActor @escaping () -> Void,
     onConfirm: @MainActor @escaping (CLLocationCoordinate2D) -> Void
   ) {
-    self.activeWaypointDetailViewModel = viewModel
-    let targetCoordinate = viewModel.currentCoordinate ?? centerCoordinate
+    let targetCoordinate = initialCoordinate ?? centerCoordinate
     centerCamera(on: targetCoordinate)
     self.waypointAdjustmentSession = WaypointPositionAdjustmentSession(
       initialCoordinate: targetCoordinate,
@@ -1299,16 +1307,16 @@ final class ChartViewModel {
 
   // MARK: - Preferences Observation
   
-  private func observePreferences() {
+  private func observePreferences(generation: UInt64) {
     withObservationTracking {
       _ = preferencesService.isCOGVectorEnabled
       _ = preferencesService.cogVectorTimeHorizon
       _ = preferencesService.isCOGVectorTicksEnabled
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
-        guard let self = self else { return }
+        guard let self, self.isStarted, self.observationGeneration == generation else { return }
         self.updateHeadingVector(state: self.instrumentDampingService.state)
-        self.observePreferences()
+        self.observePreferences(generation: generation)
       }
     }
   }

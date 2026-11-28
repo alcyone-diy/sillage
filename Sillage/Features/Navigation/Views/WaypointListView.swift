@@ -17,6 +17,7 @@ struct WaypointListView: View {
   @Environment(\.marineTheme) private var marineTheme
   @Environment(WaypointService.self) private var waypointService
   @Environment(ChartViewModel.self) private var chartViewModel
+  @Environment(AppViewModel.self) private var appViewModel
   @Environment(PanelManagerViewModel.self) private var panelManager
   @Bindable var viewModel: WaypointListViewModel
   @State private var waypointToDelete: Waypoint?
@@ -127,14 +128,15 @@ struct WaypointListView: View {
     isCreatingDraft = true
     let waypointService = self.waypointService
     let chartViewModel = self.chartViewModel
+    let appViewModel = self.appViewModel
     let panelManager = self.panelManager
-    creationTask = Task { [weak waypointService, weak chartViewModel, weak panelManager] in
+    creationTask = Task { [weak waypointService, weak chartViewModel, weak appViewModel, weak panelManager] in
       defer { isCreatingDraft = false }
       guard let waypointService else { return }
       let defaultName = await waypointService.generateDefaultName()
-      guard !Task.isCancelled, let chartViewModel, let panelManager else { return }
+      guard !Task.isCancelled, let chartViewModel, let appViewModel, let panelManager else { return }
       let item = CoordinateWrapper(coordinate: chartViewModel.centerCoordinate, defaultName: defaultName)
-      chartViewModel.prepareWaypointDraftViewModel(for: item, waypointService: waypointService)
+      appViewModel.prepareWaypointDraftViewModel(for: item, waypointService: waypointService)
       panelManager.commandPath.append(.waypointDraft(item))
     }
   }
@@ -179,6 +181,7 @@ struct WaypointDetailContainer: View {
   @Environment(WaypointService.self) private var waypointService
   @Environment(ActiveNavigationService.self) private var activeNavigationService
   @Environment(ChartViewModel.self) private var chartViewModel
+  @Environment(AppViewModel.self) private var appViewModel
   @Environment(PanelManagerViewModel.self) private var panelManager
   @State private var state: LoadState = .loading
   @State private var reloadTrigger = 0
@@ -214,7 +217,7 @@ struct WaypointDetailContainer: View {
           },
           onModifyPositionRequested: {
             chartViewModel.startWaypointPositionAdjustment(
-              viewModel: viewModel,
+              initialCoordinate: viewModel.currentCoordinate,
               onCancel: {
                 panelManager.resumePanel()
               },
@@ -255,7 +258,7 @@ struct WaypointDetailContainer: View {
   }
 
   private func loadData() async {
-    if let cachedVM = chartViewModel.activeWaypointDetailViewModel, cachedVM.editingWaypointID == waypointID {
+    if let cachedVM = appViewModel.activeWaypointDetailViewModel, cachedVM.editingWaypointID == waypointID {
       self.state = .loaded(cachedVM)
       return
     }
@@ -280,7 +283,7 @@ struct WaypointDetailContainer: View {
         editingWaypoint: waypointToUse,
         startEditable: false
       )
-      chartViewModel.activeWaypointDetailViewModel = vm
+      appViewModel.activeWaypointDetailViewModel = vm
       state = .loaded(vm)
     } catch {
       state = .error(error)

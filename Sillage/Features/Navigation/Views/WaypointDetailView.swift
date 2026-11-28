@@ -15,6 +15,7 @@ struct WaypointDetailView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.marineTheme) private var marineTheme
   @Environment(ChartViewModel.self) private var chartViewModel: ChartViewModel?
+  @Environment(AppViewModel.self) private var appViewModel: AppViewModel?
   
   @Bindable var viewModel: WaypointDetailViewModel
   var onGoToRequested: ((String) -> Void)?
@@ -336,8 +337,10 @@ struct WaypointDetailView: View {
       .onDisappear {
         guard chartViewModel?.waypointAdjustmentSession == nil else { return }
         viewModel.cancelDraft()
-        if chartViewModel?.activeWaypointDetailViewModel === viewModel {
-          chartViewModel?.activeWaypointDetailViewModel = nil
+        // Idempotent; must stay after the guard so the live preview survives map position adjustment.
+        viewModel.endEditPreview()
+        if appViewModel?.activeWaypointDetailViewModel === viewModel {
+          appViewModel?.activeWaypointDetailViewModel = nil
         }
       }
   }

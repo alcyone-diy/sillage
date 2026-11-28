@@ -74,6 +74,25 @@ public final class TrackRecordingService {
   private let positioningService: PositioningService
   private let databaseManager: DatabaseManager
   private var locationUpdatesTask: TaskCancellable?
+
+  // MARK: - Finalization Stream
+
+  @ObservationIgnored private var finalizedSessionContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
+
+  /// Multicast stream emitting the session ID each time a recording is finalized and persisted.
+  /// No replay: subscribers only receive sessions finalized after they subscribe.
+  public var finalizedSessionsStream: AsyncStream<String> {
+    let (stream, continuation) = AsyncStream.makeStream(of: String.self)
+    let id = UUID()
+    finalizedSessionContinuations[id] = continuation
+
+    continuation.onTermination = { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.finalizedSessionContinuations.removeValue(forKey: id)
+      }
+    }
+    return stream
+  }
   private var locationUpdateToken: (any LocationUpdateToken)?
   private var backgroundLocationToken: (any BackgroundLocationToken)?
   private var flushTask: TaskCancellable?
@@ -198,11 +217,9 @@ public final class TrackRecordingService {
     currentSessionID = nil
     preferencesService.clearActiveTrackSessionID()
     
-    NotificationCenter.default.post(
-      name: .trackRecordingDidFinalize,
-      object: self,
-      userInfo: ["sessionID": sessionID]
-    )
+    for continuation in finalizedSessionContinuations.values {
+      continuation.yield(sessionID)
+    }
     
     return sessionID
   }
@@ -505,10 +522,4 @@ public final class TrackRecordingService {
       totalPointCount: telemetry.totalPointCount
     )
   }
-}
-
-extension Notification.Name {
-  /// Posted when a track recording session is successfully finalized and persisted in the database.
-  /// UserInfo dictionary contains "sessionID" (String).
-  public static let trackRecordingDidFinalize = Notification.Name("trackRecordingDidFinalize")
 }

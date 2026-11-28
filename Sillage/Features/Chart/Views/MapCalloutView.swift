@@ -447,7 +447,7 @@ struct MapCalloutView: View {
           let defaultName = await waypointService.generateDefaultName()
           Logger.navigation.info("Initiating waypoint creation draft from map target")
           let draftCoord = CoordinateWrapper(coordinate: targetCoord, defaultName: defaultName)
-          chartViewModel.prepareWaypointDraftViewModel(for: draftCoord, waypointService: waypointService)
+          appViewModel.prepareWaypointDraftViewModel(for: draftCoord, waypointService: waypointService)
           calloutViewModel.dismiss()
           appViewModel.waypointDraft = draftCoord
         }

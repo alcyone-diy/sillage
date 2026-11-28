@@ -344,7 +344,7 @@ struct ContentView: View {
   @ViewBuilder
   private func waypointDraftSheet(for item: CoordinateWrapper) -> some View {
     NavigationStack {
-      if let draftViewModel = chartViewModel.activeWaypointDetailViewModel {
+      if let draftViewModel = appViewModel.activeWaypointDetailViewModel {
         WaypointDetailView(
           viewModel: draftViewModel,
           onModifyPositionRequested: {
@@ -368,7 +368,7 @@ struct ContentView: View {
     let appVM = appViewModel
     appVM.waypointDraft = nil
     chartViewModel.startWaypointPositionAdjustment(
-      viewModel: draftViewModel,
+      initialCoordinate: draftViewModel.currentCoordinate,
       onCancel: { [weak draftViewModel, weak appVM] in
         guard let draftViewModel, let appVM else { return }
         let restoreCoord = draftViewModel.currentCoordinate ?? item.coordinate

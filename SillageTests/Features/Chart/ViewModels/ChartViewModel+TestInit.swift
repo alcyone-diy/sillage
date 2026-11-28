@@ -13,6 +13,7 @@ import Foundation
 
 extension ChartViewModel {
   /// Test-only convenience initializer creating in-memory tracking, catalog, and GeoGarage session dependencies.
+  /// Calls `start()` by default, like the app bootstrap does.
   @MainActor
   convenience init(
     positioningService: PositioningService,
@@ -30,7 +31,8 @@ extension ChartViewModel {
     geoGarageSessionService: GeoGarageSessionService? = nil,
     messageService: MessageService? = nil,
     keychainManager: (any KeychainManaging)? = nil,
-    configuration: AppConfiguration = AppConfiguration(geoGarageClientID: "test_client_id")
+    configuration: AppConfiguration = AppConfiguration(geoGarageClientID: "test_client_id"),
+    autoStart: Bool = true
   ) {
     let db = databaseManager ?? (try? DatabaseManager.inMemory()) ?? {
       fatalError("Failed to initialize in-memory DatabaseManager for test")
@@ -80,5 +82,9 @@ extension ChartViewModel {
       waypointService: resolvedWaypointService,
       activeNavigationService: resolvedActiveNavigationService
     )
+    // Mirrors the app bootstrap; pass `autoStart: false` to exercise the pure-init contract.
+    if autoStart {
+      start()
+    }
   }
 }

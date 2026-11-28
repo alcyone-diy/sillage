@@ -449,6 +449,7 @@ final class WaypointTests: XCTestCase {
       waypointService: service,
       messageService: messageService
     )
+    let appVM = AppViewModel(preferencesService: preferencesService)
     
     let initialCoord = CLLocationCoordinate2D(latitude: 46.16, longitude: -1.15)
     let vm = WaypointDetailViewModel(
@@ -461,15 +462,16 @@ final class WaypointTests: XCTestCase {
     var confirmedCoordinate: CLLocationCoordinate2D?
     
     // 1. Start adjustment
+    appVM.activeWaypointDetailViewModel = vm
     chartVM.startWaypointPositionAdjustment(
-      viewModel: vm,
+      initialCoordinate: vm.currentCoordinate,
       onCancel: { didCancel = true },
       onConfirm: { confirmedCoordinate = $0 }
     )
     
     XCTAssertNotNil(chartVM.waypointAdjustmentSession)
     XCTAssertTrue(chartVM.isActionConfirmationCardActive)
-    XCTAssertTrue(chartVM.activeWaypointDetailViewModel === vm)
+    XCTAssertTrue(appVM.activeWaypointDetailViewModel === vm)
     XCTAssertEqual(chartVM.trackingMode, .free)
     
     // 2. Confirm adjustment
@@ -482,17 +484,18 @@ final class WaypointTests: XCTestCase {
     XCTAssertFalse(chartVM.isActionConfirmationCardActive)
     XCTAssertFalse(didCancel)
     // activeWaypointDetailViewModel is retained for the returning presentation
-    XCTAssertTrue(chartVM.activeWaypointDetailViewModel === vm)
+    XCTAssertTrue(appVM.activeWaypointDetailViewModel === vm)
     
     // 3. Completing the edit session clears activeWaypointDetailViewModel
-    chartVM.activeWaypointDetailViewModel = nil
-    XCTAssertNil(chartVM.activeWaypointDetailViewModel)
+    appVM.activeWaypointDetailViewModel = nil
+    XCTAssertNil(appVM.activeWaypointDetailViewModel)
     
     // 4. Test Cancel flow
     didCancel = false
     confirmedCoordinate = nil
+    appVM.activeWaypointDetailViewModel = vm
     chartVM.startWaypointPositionAdjustment(
-      viewModel: vm,
+      initialCoordinate: vm.currentCoordinate,
       onCancel: { didCancel = true },
       onConfirm: { confirmedCoordinate = $0 }
     )
@@ -504,7 +507,7 @@ final class WaypointTests: XCTestCase {
     XCTAssertNil(confirmedCoordinate)
     XCTAssertNil(chartVM.waypointAdjustmentSession)
     XCTAssertFalse(chartVM.isActionConfirmationCardActive)
-    XCTAssertTrue(chartVM.activeWaypointDetailViewModel === vm)
+    XCTAssertTrue(appVM.activeWaypointDetailViewModel === vm)
   }
 
   func testCancelPositionAdjustmentPreservesManualEditsAndActiveViewModel() async throws {
@@ -539,6 +542,7 @@ final class WaypointTests: XCTestCase {
       waypointService: service,
       messageService: messageService
     )
+    let appVM = AppViewModel(preferencesService: preferencesService)
     
     let initialCoord = CLLocationCoordinate2D(latitude: 46.16, longitude: -1.15)
     let vm = WaypointDetailViewModel(
@@ -556,8 +560,9 @@ final class WaypointTests: XCTestCase {
     var didCancel = false
     var restoredWrapper: CoordinateWrapper?
     
+    appVM.activeWaypointDetailViewModel = vm
     chartVM.startWaypointPositionAdjustment(
-      viewModel: vm,
+      initialCoordinate: vm.currentCoordinate,
       onCancel: {
         didCancel = true
         let restoreCoord = vm.currentCoordinate ?? initialCoord
@@ -566,7 +571,7 @@ final class WaypointTests: XCTestCase {
       onConfirm: { _ in }
     )
     
-    XCTAssertTrue(chartVM.activeWaypointDetailViewModel === vm)
+    XCTAssertTrue(appVM.activeWaypointDetailViewModel === vm)
     
     // 3. User cancels adjustment
     chartVM.cancelWaypointPositionAdjustment()
@@ -584,7 +589,7 @@ final class WaypointTests: XCTestCase {
     XCTAssertEqual(currentCoord.longitude, -2.20, accuracy: 0.0001)
     
     // 5. Verify activeWaypointDetailViewModel remains preserved for presentation
-    XCTAssertTrue(chartVM.activeWaypointDetailViewModel === vm)
+    XCTAssertTrue(appVM.activeWaypointDetailViewModel === vm)
   }
 
   func testExistingWaypointPositionAdjustmentLivePreviewAndRevert() async throws {
@@ -619,6 +624,7 @@ final class WaypointTests: XCTestCase {
       waypointService: service,
       messageService: messageService
     )
+    let appVM = AppViewModel(preferencesService: preferencesService)
     
     // 1. Save an existing waypoint to database
     let originalCoord = CLLocationCoordinate2D(latitude: 46.16, longitude: -1.15)
@@ -653,8 +659,9 @@ final class WaypointTests: XCTestCase {
       startEditable: true
     )
     
+    appVM.activeWaypointDetailViewModel = vm
     chartVM.startWaypointPositionAdjustment(
-      viewModel: vm,
+      initialCoordinate: vm.currentCoordinate,
       onCancel: {},
       onConfirm: { newCoord in
         vm.updateCoordinate(newCoord)
@@ -672,26 +679,30 @@ final class WaypointTests: XCTestCase {
     let previewVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id }))
     XCTAssertEqual(previewVisualState.coordinate.latitude, 47.25, accuracy: 0.0001)
     XCTAssertEqual(previewVisualState.coordinate.longitude, -2.35, accuracy: 0.0001)
-    XCTAssertEqual(chartVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
+    XCTAssertEqual(appVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
     
     // 4. User cancels / reverts edits without saving
     vm.revert()
+    // The chart reacts to the published edit preview via observation (one main-actor hop).
+    try await waitFor { chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id })?.coordinate.latitude == 46.16 }
     
     let revertedVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id }))
     XCTAssertEqual(revertedVisualState.coordinate.latitude, 46.16, accuracy: 0.0001)
     XCTAssertEqual(revertedVisualState.coordinate.longitude, -1.15, accuracy: 0.0001)
-    XCTAssertEqual(chartVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
+    XCTAssertEqual(appVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
     
     // 5. Test dismissing / cleaning up activeWaypointDetailViewModel restores original coordinates
     vm.updateCoordinate(CLLocationCoordinate2D(latitude: 48.0, longitude: -3.0))
+    try await waitFor { chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id })?.coordinate.latitude == 48.0 }
     let modifiedVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id }))
     XCTAssertEqual(modifiedVisualState.coordinate.latitude, 48.0, accuracy: 0.0001)
     
-    chartVM.activeWaypointDetailViewModel = nil
+    appVM.activeWaypointDetailViewModel = nil
+    try await waitFor { chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id })?.coordinate.latitude == 46.16 }
     let restoredVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first(where: { $0.id == waypoint.id }))
     XCTAssertEqual(restoredVisualState.coordinate.latitude, 46.16, accuracy: 0.0001)
     XCTAssertEqual(restoredVisualState.coordinate.longitude, -1.15, accuracy: 0.0001)
-    XCTAssertNil(chartVM.activeWaypointDetailViewModel)
+    XCTAssertNil(appVM.activeWaypointDetailViewModel)
   }
 
   func testExistingGoToWaypointLivePreviewAndRevert() async throws {
@@ -732,6 +743,7 @@ final class WaypointTests: XCTestCase {
       activeNavigationService: activeNavigationService,
       messageService: messageService
     )
+    let appVM = AppViewModel(preferencesService: preferencesService)
     
     let originalCoord = CLLocationCoordinate2D(latitude: 46.16, longitude: -1.15)
     let waypoint = Waypoint(
@@ -761,8 +773,9 @@ final class WaypointTests: XCTestCase {
     )
     XCTAssertTrue(vm.isGoTo)
     
+    appVM.activeWaypointDetailViewModel = vm
     chartVM.startWaypointPositionAdjustment(
-      viewModel: vm,
+      initialCoordinate: vm.currentCoordinate,
       onCancel: {},
       onConfirm: { newCoord in
         vm.updateCoordinate(newCoord)
@@ -775,19 +788,21 @@ final class WaypointTests: XCTestCase {
     let previewGoTo = try XCTUnwrap(chartVM.goToWaypointVisualState)
     XCTAssertEqual(previewGoTo.coordinate.latitude, 47.50, accuracy: 0.0001)
     XCTAssertEqual(previewGoTo.coordinate.longitude, -2.80, accuracy: 0.0001)
-    XCTAssertEqual(chartVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
+    XCTAssertEqual(appVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
     
     vm.revert()
+    try await waitFor { chartVM.goToWaypointVisualState?.coordinate.latitude == 46.16 }
     
     let revertedGoTo = try XCTUnwrap(chartVM.goToWaypointVisualState)
     XCTAssertEqual(revertedGoTo.coordinate.latitude, 46.16, accuracy: 0.0001)
     XCTAssertEqual(revertedGoTo.coordinate.longitude, -1.15, accuracy: 0.0001)
-    XCTAssertEqual(chartVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
+    XCTAssertEqual(appVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
 
-    chartVM.activeWaypointDetailViewModel = nil
+    appVM.activeWaypointDetailViewModel = nil
+    try await waitFor { chartVM.goToWaypointVisualState?.coordinate.latitude == 46.16 }
     let restoredGoTo = try XCTUnwrap(chartVM.goToWaypointVisualState)
     XCTAssertEqual(restoredGoTo.coordinate.latitude, 46.16, accuracy: 0.0001)
-    XCTAssertNil(chartVM.activeWaypointDetailViewModel)
+    XCTAssertNil(appVM.activeWaypointDetailViewModel)
   }
 
   func testExistingWaypointReadOnlyDialogDoesNotMutateVisualState() async throws {
@@ -822,6 +837,7 @@ final class WaypointTests: XCTestCase {
       waypointService: service,
       messageService: messageService
     )
+    let appVM = AppViewModel(preferencesService: preferencesService)
     
     let originalCoord = CLLocationCoordinate2D(latitude: 46.16, longitude: -1.15)
     let waypoint = Waypoint(
@@ -838,7 +854,7 @@ final class WaypointTests: XCTestCase {
     }
     
     let initialVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first)
-    XCTAssertNil(chartVM.activeWaypointDetailViewModel)
+    XCTAssertNil(appVM.activeWaypointDetailViewModel)
     
     // Open in read-only mode (startEditable: false)
     let activeNavigationService = ActiveNavigationService(
@@ -851,17 +867,17 @@ final class WaypointTests: XCTestCase {
       editingWaypoint: waypoint,
       startEditable: false
     )
-    chartVM.activeWaypointDetailViewModel = vm
+    appVM.activeWaypointDetailViewModel = vm
     
     let openDialogVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first)
     XCTAssertEqual(openDialogVisualState, initialVisualState)
-    XCTAssertEqual(chartVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
+    XCTAssertEqual(appVM.activeWaypointDetailViewModel?.editingWaypointID, waypoint.id)
     
     // Close dialog
-    chartVM.activeWaypointDetailViewModel = nil
+    appVM.activeWaypointDetailViewModel = nil
     let closedDialogVisualState = try XCTUnwrap(chartVM.visibleWaypointVisualStates.first)
     XCTAssertEqual(closedDialogVisualState, initialVisualState)
-    XCTAssertNil(chartVM.activeWaypointDetailViewModel)
+    XCTAssertNil(appVM.activeWaypointDetailViewModel)
   }
 
   func testWaypointDetailViewModelFetchesPointInformation() async throws {

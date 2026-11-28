@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import CoreLocation
 import GRDB
 import OSLog
 import Observation
@@ -23,11 +24,30 @@ public enum WaypointError: LocalizedError {
   }
 }
 
+/// In-flight, unsaved edit of an existing waypoint, published by the detail editor so the chart
+/// can preview it in real time without holding a reference to the editor's ViewModel.
+public struct WaypointEditPreview: Equatable, Sendable {
+  public let waypointID: String
+  public let name: String
+  public let coordinate: CLLocationCoordinate2D
+  public let colorHex: String?
+  public let isVisible: Bool
+
+  public init(waypointID: String, name: String, coordinate: CLLocationCoordinate2D, colorHex: String?, isVisible: Bool) {
+    self.waypointID = waypointID
+    self.name = name
+    self.coordinate = coordinate
+    self.colorHex = colorHex
+    self.isVisible = isVisible
+  }
+}
+
 @MainActor
 @Observable
 public final class WaypointService {
   public private(set) var currentWaypoints: [Waypoint] = []
   public private(set) var draftWaypoint: Waypoint?
+  public private(set) var editPreview: WaypointEditPreview?
   
   private let databaseManager: DatabaseManager
   private var observationTask: TaskCancellable?
@@ -124,5 +144,17 @@ public final class WaypointService {
 
   public func setDraftWaypoint(_ waypoint: Waypoint?) {
     draftWaypoint = waypoint
+  }
+
+  /// Publishes (or clears with `nil`) the in-flight edit preview of an existing waypoint.
+  public func setEditPreview(_ preview: WaypointEditPreview?) {
+    guard editPreview != preview else { return }
+    editPreview = preview
+  }
+
+  /// Clears the preview only if it still belongs to the given waypoint, so a stale editor cannot wipe a newer one.
+  public func clearEditPreview(for waypointID: String) {
+    guard editPreview?.waypointID == waypointID else { return }
+    editPreview = nil
   }
 }
