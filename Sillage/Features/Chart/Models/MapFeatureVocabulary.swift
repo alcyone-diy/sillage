@@ -36,6 +36,8 @@ enum MapFeatureType: String {
   case vectorTick = "vectorTick"
   case vessel = "vessel"
   case waypoint = "waypoint"
+  case routeLine = "routeLine"
+  case routePoint = "routePoint"
   case measureLine = "measureLine"
   case measurePin = "measurePin"
   case targetAimingCrosshair = "targetAimingCrosshair"
@@ -50,6 +52,12 @@ enum MapFeatureType: String {
 enum MapSpriteIdentifier {
   static let vesselCursor = "vessel-cursor"
   static let targetAimingCrosshair = "target-aiming-crosshair"
+  static let routeDirectionArrow = "route-direction-arrow"
+
+  /// Numbered badge label drawn on top of a route point circle (1-based ordinal within its route).
+  static func routePointLabel(number: Int) -> String {
+    "route-point-label-\(number)"
+  }
 
   static func anchorIcon(for status: AnchorVisualStatus) -> String {
     "anchor-icon-\(status.rawValue)"

@@ -42,7 +42,8 @@ struct MapStyleStateSynchronizerTests {
     headingVector: HeadingVectorData? = nil,
     vessel: VesselVisualState? = nil,
     isDataStale: Bool = false,
-    aimingCoordinate: CLLocationCoordinate2D? = nil
+    aimingCoordinate: CLLocationCoordinate2D? = nil,
+    routes: [RouteVisualState] = []
   ) -> MapStyleSnapshot {
     MapStyleSnapshot(
       chartSource: chartSource,
@@ -63,7 +64,8 @@ struct MapStyleStateSynchronizerTests {
       headingVector: headingVector,
       vessel: vessel,
       isDataStale: isDataStale,
-      aimingCoordinate: aimingCoordinate
+      aimingCoordinate: aimingCoordinate,
+      routes: routes
     )
   }
 
@@ -444,5 +446,24 @@ struct MapStyleStateSynchronizerTests {
         forceAll: false
       ).isEmpty
     )
+  }
+
+  // MARK: - Routes
+
+  @Test("Changing only the route visual states marks exactly the routes domain dirty")
+  func routeChangeMarksOnlyRoutesDomainDirty() {
+    let sut = MapStyleStateSynchronizer()
+    let route = RouteVisualState(
+      id: "route-1",
+      colorHex: Route.defaultColorHex,
+      coordinates: [Self.laRochelle, Self.ileDeRe]
+    )
+
+    _ = sut.computeDirtyDomains(for: makeBaselineSnapshot(), forceAll: false)
+    let dirty = sut.computeDirtyDomains(for: makeBaselineSnapshot(routes: [route]), forceAll: false)
+    #expect(dirty == .routes)
+
+    let unchanged = sut.computeDirtyDomains(for: makeBaselineSnapshot(routes: [route]), forceAll: false)
+    #expect(unchanged.isEmpty)
   }
 }

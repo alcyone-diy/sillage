@@ -57,6 +57,8 @@ struct MapStyleSnapshot: Equatable, Sendable {
   let vessel: VesselVisualState?
   let isDataStale: Bool
   var aimingCoordinate: CLLocationCoordinate2D?
+  /// Visible saved routes plus the in-progress draft; defaulted so call sites predating routes stay valid.
+  var routes: [RouteVisualState] = []
 }
 
 /// Bitmask of independent MapLibre style domains requiring synchronization.
@@ -101,6 +103,8 @@ struct MapStyleDirtyDomains: OptionSet, Sendable, Equatable {
   static let dataStale         = MapStyleDirtyDomains(rawValue: 1 << 17)
   /// GPU target aiming crosshair used during long-press and centering flights.
   static let aimingReticle     = MapStyleDirtyDomains(rawValue: 1 << 18)
+  /// Planned routes: legs, direction chevrons and numbered points (saved and in-progress draft).
+  static let routes            = MapStyleDirtyDomains(rawValue: 1 << 19)
 
   static let all: MapStyleDirtyDomains = [
     .layerStructure,
@@ -121,7 +125,8 @@ struct MapStyleDirtyDomains: OptionSet, Sendable, Equatable {
     .headingVector,
     .vessel,
     .dataStale,
-    .aimingReticle
+    .aimingReticle,
+    .routes
   ]
 }
 
@@ -200,6 +205,9 @@ final class MapStyleStateSynchronizer {
     if newSnapshot.aimingCoordinate != previous.aimingCoordinate {
       dirty.insert(.aimingReticle)
     }
+    if newSnapshot.routes != previous.routes {
+      dirty.insert(.routes)
+    }
 
     lastSnapshot = newSnapshot
     return dirty
@@ -266,6 +274,9 @@ final class MapStyleStateSynchronizer {
     }
     if dirty.contains(.activeTrack) {
       MapStyleController.updateActiveTrack(points: activeTrackPoints, in: style)
+    }
+    if dirty.contains(.routes) {
+      MapStyleController.updateRoutes(states: snapshot.routes, in: style)
     }
     if dirty.contains(.bearingLine) {
       MapStyleController.updateBearingLine(state: snapshot.bearingLine, in: style)

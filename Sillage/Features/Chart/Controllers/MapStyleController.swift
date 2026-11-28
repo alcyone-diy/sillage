@@ -23,6 +23,7 @@ enum MapStyleController {
     OfflineZonesStyleRenderer.ensureLayers(in: style)
     TelemetryStyleRenderer.ensureLayers(in: style)
     NavigationStyleRenderer.ensureLayers(in: style)
+    RouteStyleRenderer.ensureLayers(in: style)
     ChartToolsStyleRenderer.ensureLayers(in: style)
     AnchorStyleRenderer.ensureLayers(in: style)
   }
@@ -33,6 +34,7 @@ enum MapStyleController {
     OfflineZonesStyleRenderer.applyTheme(theme, in: style)
     TelemetryStyleRenderer.applyTheme(theme, in: style)
     NavigationStyleRenderer.applyTheme(theme, in: style)
+    RouteStyleRenderer.applyTheme(theme, in: style)
     ChartToolsStyleRenderer.applyTheme(theme, in: style)
     AnchorStyleRenderer.applyTheme(theme, in: style)
   }
@@ -99,6 +101,10 @@ enum MapStyleController {
 
   static func updateBearingLine(state: BearingLineVisualState?, in style: MLNStyle) {
     NavigationStyleRenderer.updateBearingLine(state: state, in: style)
+  }
+
+  static func updateRoutes(states: [RouteVisualState], in style: MLNStyle) {
+    RouteStyleRenderer.updateRoutes(states: states, in: style)
   }
 
   // MARK: - Chart Tools & Anchor Watch

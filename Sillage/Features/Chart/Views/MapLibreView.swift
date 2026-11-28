@@ -17,6 +17,7 @@ struct MapLibreView: UIViewRepresentable {
 
   @Environment(\.marineTheme) var marineTheme
   @Environment(TrackRecordingService.self) private var trackRecordingService
+  @Environment(RouteService.self) private var routeService
   @Environment(OfflineSelectionViewModel.self) private var offlineSelectionViewModel
   var viewModel: ChartViewModel
 
@@ -35,7 +36,8 @@ struct MapLibreView: UIViewRepresentable {
       let isPositionPickerCrosshairDisplayed =
         viewModel.anchorViewModel.isAdjustingAnchor ||
         viewModel.anchorViewModel.isPreparingDropAnchor ||
-        viewModel.waypointAdjustmentSession != nil
+        viewModel.waypointAdjustmentSession != nil ||
+        viewModel.routeBuilderViewModel.isActive
 
       let isCalloutCrosshairDisplayed =
         calloutVM.isCalloutVisible &&
@@ -129,7 +131,11 @@ struct MapLibreView: UIViewRepresentable {
       headingVector: viewModel.headingVectorData,
       vessel: viewModel.vesselVisualState,
       isDataStale: viewModel.isDataStale,
-      aimingCoordinate: viewModel.calloutViewModel.aimingCoordinate
+      aimingCoordinate: viewModel.calloutViewModel.aimingCoordinate,
+      routes: RouteVisualState.makeStates(
+        routes: routeService.currentRoutes,
+        draftPoints: viewModel.routeBuilderViewModel.isActive ? viewModel.routeBuilderViewModel.points : []
+      )
     )
   }
 
