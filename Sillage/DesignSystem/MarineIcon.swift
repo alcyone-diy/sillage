@@ -28,6 +28,7 @@ enum MarineIcon: String {
     case close = "xmark"
     case delete = "trash"
     case undo = "arrow.uturn.backward"
+    case reverse = "arrow.up.arrow.down"
     case edit = "pencil"
     case details = "info.circle"
     case share = "square.and.arrow.up"

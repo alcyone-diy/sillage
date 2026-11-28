@@ -20,7 +20,7 @@ public struct WaypointAdjustHUD: View {
 
   public var body: some View {
     MarinePositionPickerHUD(
-      title: "Drag map to adjust waypoint position",
+      title: chartViewModel.waypointAdjustmentSession?.title ?? "Drag map to adjust waypoint position",
       onCancel: {
         Logger.navigation.info("User canceled waypoint position adjustment")
         chartViewModel.cancelWaypointPositionAdjustment()

@@ -136,17 +136,22 @@ final class ChartViewModel {
   @ObservationIgnored private var lastPositionedDraftCoordinate: CLLocationCoordinate2D?
   
   // MARK: - Waypoint Position Adjustment State
+  /// Generic on-chart position picking session (crosshair + confirmation card). It started with waypoint position
+  /// adjustment and is also used to place a route point, hence the configurable `title`.
   public struct WaypointPositionAdjustmentSession {
     public let initialCoordinate: CLLocationCoordinate2D?
+    public let title: LocalizedStringKey
     public let onCancel: @MainActor () -> Void
     public let onConfirm: @MainActor (CLLocationCoordinate2D) -> Void
 
     public init(
       initialCoordinate: CLLocationCoordinate2D?,
+      title: LocalizedStringKey = "Drag map to adjust waypoint position",
       onCancel: @MainActor @escaping () -> Void,
       onConfirm: @MainActor @escaping (CLLocationCoordinate2D) -> Void
     ) {
       self.initialCoordinate = initialCoordinate
+      self.title = title
       self.onCancel = onCancel
       self.onConfirm = onConfirm
     }
@@ -1058,6 +1063,7 @@ final class ChartViewModel {
   /// and receives the picked one through `onConfirm` (full `CLLocationDegrees` precision, no rounding here).
   public func startWaypointPositionAdjustment(
     initialCoordinate: CLLocationCoordinate2D?,
+    title: LocalizedStringKey = "Drag map to adjust waypoint position",
     onCancel: @MainActor @escaping () -> Void,
     onConfirm: @MainActor @escaping (CLLocationCoordinate2D) -> Void
   ) {
@@ -1065,6 +1071,7 @@ final class ChartViewModel {
     centerCamera(on: targetCoordinate)
     self.waypointAdjustmentSession = WaypointPositionAdjustmentSession(
       initialCoordinate: targetCoordinate,
+      title: title,
       onCancel: onCancel,
       onConfirm: onConfirm
     )

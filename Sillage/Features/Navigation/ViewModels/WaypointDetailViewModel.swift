@@ -391,7 +391,20 @@ public final class WaypointDetailViewModel {
     waypointService.setDraftWaypoint(nil)
   }
   
-  public func save() async -> Bool {
+  /// Whether the edited position differs from the saved one by more than a route leg can resolve.
+  /// Used to ask what routes using this waypoint should do before the move is saved.
+  public var hasMovedFromSavedPosition: Bool {
+    guard let original = originalWaypoint,
+          let coordinate = currentCoordinate,
+          let distance = original.coordinate.geodesicDistance(to: coordinate) else {
+      return false
+    }
+    return distance >= Route.minimumLegLength
+  }
+
+  /// - Parameter detachingRoutePoints: when `true`, routes using this waypoint keep their points where they are
+  ///   instead of following the waypoint (see `WaypointService.saveWaypoint`).
+  public func save(detachingRoutePoints: Bool = false) async -> Bool {
     guard isValid,
           let coordinate = currentCoordinate else { return false }
     
@@ -410,7 +423,7 @@ public final class WaypointDetailViewModel {
     )
     
     do {
-      try await waypointService.saveWaypoint(waypoint)
+      try await waypointService.saveWaypoint(waypoint, detachingRoutePoints: detachingRoutePoints)
       isSaved = true
       self.originalWaypoint = waypoint
       if editingWaypointID == nil {

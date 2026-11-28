@@ -17,6 +17,9 @@
     "%@ (MIT License)" : {
 
     },
+    "%@ copy" : {
+
+    },
     "%@ needs 'Motion & Fitness' access to read your device's internal altimeter, enabling the weather alarm feature." : {
 
     },
@@ -180,6 +183,9 @@
 
     },
     "Add Point" : {
+
+    },
+    "Add Point at End" : {
 
     },
     "Add Step" : {
@@ -702,6 +708,9 @@
     "Drag map to adjust waypoint position" : {
 
     },
+    "Drag map to place the new route point" : {
+
+    },
     "Drag pins or long press chart to reposition" : {
 
     },
@@ -727,6 +736,9 @@
 
     },
     "Drop Point & Anchor Alarm" : {
+
+    },
+    "Duplicate Route" : {
 
     },
     "Duration" : {
@@ -1047,6 +1059,9 @@
     "Initiate Recovery Maneuver" : {
 
     },
+    "Insert Point" : {
+
+    },
     "Inspect bilge levels, verify through-hull valves and seacocks." : {
 
     },
@@ -1085,6 +1100,9 @@
 
     },
     "Keep Editing" : {
+
+    },
+    "Keep Routes Unchanged" : {
 
     },
     "Lash down dinghy, stow loose gear, and secure galley equipment." : {
@@ -1196,6 +1214,12 @@
 
     },
     "Modify Position" : {
+
+    },
+    "Move in Routes Too" : {
+
+    },
+    "Move Waypoint?" : {
 
     },
     "My Account" : {
@@ -1508,6 +1532,9 @@
     "Retry" : {
 
     },
+    "Reverse Route" : {
+
+    },
     "Review coastal forecast, gale warnings, and tidal stream times." : {
 
     },
@@ -1609,6 +1636,9 @@
 
     },
     "Settings" : {
+
+    },
+    "Should these routes follow the new position?" : {
 
     },
     "Shout 'Man Overboard!' and appoint a dedicated visual spotter." : {
@@ -1764,6 +1794,9 @@
     "Swinging Room & Depth" : {
 
     },
+    "Swipe a leg to insert a point on it." : {
+
+    },
     "Swipe to delete." : {
 
     },
@@ -1788,6 +1821,9 @@
     "The application has been closed by iOS. Active services (like tracking or anchor watch) have been stopped." : {
 
     },
+    "The point cannot be placed at that position in the route." : {
+
+    },
     "The points you placed will be lost." : {
 
     },
@@ -1795,6 +1831,9 @@
 
     },
     "The underlying .mbtiles file is missing or unreachable in local storage. You can delete this orphaned record." : {
+
+    },
+    "Their points stay in place as free points." : {
 
     },
     "Third-Party Licenses" : {
@@ -1956,6 +1995,9 @@
 
     },
     "Unnamed Waypoint" : {
+
+    },
+    "Used in routes: %@." : {
 
     },
     "User is not authenticated with GeoGarage. Please login first." : {

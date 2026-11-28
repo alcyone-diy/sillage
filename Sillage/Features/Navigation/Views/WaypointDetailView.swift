@@ -16,6 +16,7 @@ struct WaypointDetailView: View {
   @Environment(\.marineTheme) private var marineTheme
   @Environment(ChartViewModel.self) private var chartViewModel: ChartViewModel?
   @Environment(AppViewModel.self) private var appViewModel: AppViewModel?
+  @Environment(RouteService.self) private var routeService
   
   @Bindable var viewModel: WaypointDetailViewModel
   var onGoToRequested: ((String) -> Void)?
@@ -23,6 +24,7 @@ struct WaypointDetailView: View {
   var onModifyPositionRequested: (() -> Void)?
   
   @State private var showDeleteConfirmation = false
+  @State private var showMoveConfirmation = false
   
   var body: some View {
     VStack(spacing: 0) {
@@ -256,7 +258,18 @@ struct WaypointDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Are you sure you want to delete this waypoint? This action cannot be undone.")
+      Text(deleteMessage)
+    }
+    .confirmationDialog("Move Waypoint?", isPresented: $showMoveConfirmation, titleVisibility: .visible) {
+      Button("Move in Routes Too") {
+        save(detachingRoutePoints: false)
+      }
+      Button("Keep Routes Unchanged") {
+        save(detachingRoutePoints: true)
+      }
+      Button("Cancel", role: .cancel) { }
+    } message: {
+      Text(moveMessage)
     }
     .navigationTitle(
       viewModel.editingWaypointID == nil
@@ -288,17 +301,7 @@ struct WaypointDetailView: View {
           }
           ToolbarItem(placement: .confirmationAction) {
             Button {
-              Task {
-                if await viewModel.save() {
-                  if viewModel.editingWaypointID == nil {
-                    dismiss()
-                  } else {
-                    withAnimation {
-                      viewModel.isEditable = false
-                    }
-                  }
-                }
-              }
+              requestSave()
             } label: {
               Image(marineIcon: .save)
                 .padding(8)
@@ -343,6 +346,43 @@ struct WaypointDetailView: View {
           appViewModel?.activeWaypointDetailViewModel = nil
         }
       }
+  }
+
+  // MARK: - Save & Route Usage
+
+  /// Moving a waypoint used by routes is never silent: the user chooses whether those routes follow it.
+  private func requestSave() {
+    if let id = viewModel.editingWaypointID,
+       viewModel.hasMovedFromSavedPosition,
+       !routeService.routes(using: id).isEmpty {
+      showMoveConfirmation = true
+    } else {
+      save(detachingRoutePoints: false)
+    }
+  }
+
+  private func save(detachingRoutePoints: Bool) {
+    Task {
+      if await viewModel.save(detachingRoutePoints: detachingRoutePoints) {
+        if viewModel.editingWaypointID == nil {
+          dismiss()
+        } else {
+          withAnimation {
+            viewModel.isEditable = false
+          }
+        }
+      }
+    }
+  }
+
+  private var moveMessage: String {
+    let usage = viewModel.editingWaypointID.flatMap { routeService.usageDescription(forWaypointID: $0) }
+    let question = String(localized: "Should these routes follow the new position?")
+    return [usage, question].compactMap { $0 }.joined(separator: " ")
+  }
+
+  private var deleteMessage: String {
+    routeService.waypointDeletionMessage(forWaypointID: viewModel.editingWaypointID)
   }
 
   private struct PointInfoTaskTrigger: Equatable {

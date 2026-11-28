@@ -33,6 +33,7 @@ struct RouteDetailView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(ChartViewModel.self) private var chartViewModel
   @Environment(PanelManagerViewModel.self) private var panelManager
+  @Environment(RouteService.self) private var routeService
 
   @State private var showDeleteConfirmation = false
 
@@ -64,10 +65,10 @@ struct RouteDetailView: View {
     .alert(
       "Error",
       isPresented: Binding(
-        get: { viewModel.activeError != nil },
-        set: { if !$0 { viewModel.activeError = nil } }
+        get: { viewModel.displayedError != nil },
+        set: { if !$0 { viewModel.dismissError() } }
       ),
-      presenting: viewModel.activeError
+      presenting: viewModel.displayedError
     ) { _ in
       Button("OK", role: .cancel) { }
     } message: { error in
@@ -85,11 +86,18 @@ struct RouteDetailView: View {
       chartSection(for: route)
       pointsSection(for: route)
       legsSection(for: route)
+      actionsSection
       deleteSection
     }
     .listStyle(.insetGrouped)
     .marineListBackground()
     .environment(\.defaultMinListRowHeight, marineTheme.minTouchTarget)
+    .toolbar {
+      // Reorder handles and delete controls on the points; swipe actions work without edit mode.
+      ToolbarItem(placement: .primaryAction) {
+        EditButton()
+      }
+    }
   }
 
   private var nameSection: some View {
@@ -178,7 +186,23 @@ struct RouteDetailView: View {
           }
         }
         .marineListCell()
+        // A route keeps at least 2 points: the last two cannot be removed.
+        .deleteDisabled(!viewModel.canRemovePoints)
       }
+      .onMove { offsets, destination in
+        viewModel.movePoints(fromOffsets: offsets, toOffset: destination)
+      }
+      .onDelete { offsets in
+        viewModel.removePoints(atOffsets: offsets)
+      }
+
+      Button {
+        startInsertion(at: route.points.count, in: route)
+      } label: {
+        Label("Add Point at End", systemImage: MarineIcon.add.rawValue)
+          .marineFont(.body)
+      }
+      .marineListCell()
     } header: {
       Text("Points").marineSectionHeader()
     }
@@ -201,9 +225,86 @@ struct RouteDetailView: View {
             .marineFont(.instrumentData)
         }
         .marineListCell()
+        .swipeActions(edge: .leading) {
+          Button {
+            startInsertion(at: leg.toIndex, in: route)
+          } label: {
+            Label("Insert Point", systemImage: MarineIcon.add.rawValue)
+          }
+          .tint(marineTheme.colors.primary)
+        }
       }
     } header: {
       Text("Legs").marineSectionHeader()
+    } footer: {
+      Text("Swipe a leg to insert a point on it.")
+        .marineFont(.caption)
+    }
+  }
+
+  private var actionsSection: some View {
+    Section {
+      Button {
+        viewModel.reverse()
+      } label: {
+        Label("Reverse Route", systemImage: MarineIcon.reverse.rawValue)
+          .marineFont(.body)
+      }
+      .marineListCell()
+
+      Button {
+        duplicateRoute()
+      } label: {
+        Label("Duplicate Route", systemImage: MarineIcon.copy.rawValue)
+          .marineFont(.body)
+      }
+      .marineListCell()
+    }
+  }
+
+  // MARK: - Actions
+
+  /// Hands the screen over to the chart so the user aims the crosshair where the new point goes. The panel is
+  /// suspended (path preserved) and resumed on this same screen, confirmed or not.
+  ///
+  /// The confirmation closure only captures the (app-lifetime) service and the route id, never this view or its
+  /// ViewModel: on iPhone the panel is a sheet, which is torn down while the user aims, so the ViewModel is gone
+  /// by the time the point is confirmed.
+  private func startInsertion(at index: Int, in route: Route) {
+    let panelManager = self.panelManager
+    let routeService = self.routeService
+    let routeID = route.id
+    // The user places the point relative to the route: a hidden route would leave them aiming blind.
+    if !route.isVisible {
+      viewModel.setVisibility(true)
+    }
+    chartViewModel.startWaypointPositionAdjustment(
+      initialCoordinate: viewModel.insertionStartCoordinate(at: index),
+      title: "Drag map to place the new route point",
+      onCancel: { [weak panelManager] in
+        panelManager?.resumePanel()
+      },
+      onConfirm: { [weak panelManager] coordinate in
+        Task {
+          do {
+            try await routeService.insertPoint(at: coordinate, index: index, inRoute: routeID)
+          } catch {
+            // Not shown through the ViewModel (gone on iPhone): the service keeps it until the screen is back.
+            routeService.publishEditError(error)
+          }
+        }
+        panelManager?.resumePanel()
+      }
+    )
+    panelManager.suspendPanel()
+  }
+
+  private func duplicateRoute() {
+    let viewModel = self.viewModel
+    let panelManager = self.panelManager
+    Task { [weak viewModel, weak panelManager] in
+      guard let copy = await viewModel?.duplicate() else { return }
+      panelManager?.commandPath.append(.routeDetail(copy.id))
     }
   }
 

@@ -19,6 +19,7 @@ struct WaypointListView: View {
   @Environment(ChartViewModel.self) private var chartViewModel
   @Environment(AppViewModel.self) private var appViewModel
   @Environment(PanelManagerViewModel.self) private var panelManager
+  @Environment(RouteService.self) private var routeService
   @Bindable var viewModel: WaypointListViewModel
   @State private var waypointToDelete: Waypoint?
   @State private var isCreatingDraft = false
@@ -106,8 +107,8 @@ struct WaypointListView: View {
       Button("Cancel", role: .cancel) {
         waypointToDelete = nil
       }
-    } message: { _ in
-      Text("Are you sure you want to delete this waypoint? This action cannot be undone.")
+    } message: { waypoint in
+      Text(routeService.waypointDeletionMessage(forWaypointID: waypoint.id))
     }
     .alert(
       "Error",
