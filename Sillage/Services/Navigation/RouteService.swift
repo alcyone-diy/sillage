@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import CoreLocation
 import GRDB
 import Observation
 import OSLog
@@ -22,10 +23,22 @@ public final class RouteService {
 
   public private(set) var currentRoutes: [Route] = []
 
+  /// Edit failure raised from a flow whose ViewModel may no longer exist when it fails (placing a point on the chart
+  /// suspends the panel, which on iPhone tears the detail screen down). The service has the app's lifetime, so the
+  /// screen reads it back when it reappears and consumes it with `dismissPendingEditError()`.
+  public private(set) var pendingEditError: (any Error)?
+
   private let databaseManager: DatabaseManager
   @ObservationIgnored private let dateProvider: @Sendable () -> Date
   @ObservationIgnored private var observationTask: TaskCancellable?
   @ObservationIgnored private var isStarted = false
+  /// `true` while the GRDB observation is alive; writes only wait for it in that case.
+  @ObservationIgnored private var isObserving = false
+  /// Bumped on every observation delivery; lets a database re-read detect that the observation overtook it.
+  @ObservationIgnored private var deliveryCount = 0
+  /// Callers waiting for the next observation delivery, keyed so that a delivery and a timeout racing each other can
+  /// never resume the same continuation twice (whoever removes the entry first is the only one allowed to resume it).
+  @ObservationIgnored private var deliveryWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
   public init(
     databaseManager: DatabaseManager,
@@ -44,6 +57,7 @@ public final class RouteService {
   public func start() async {
     guard !isStarted else { return }
     isStarted = true
+    isObserving = true
 
     let observation = ValueObservation.tracking { db in
       try RouteRecord.fetchDomainRoutes(db)
@@ -52,12 +66,15 @@ public final class RouteService {
     let (firstValueSignal, firstValueContinuation) = AsyncStream.makeStream(of: Void.self)
 
     observationTask = TaskCancellable(Task { [weak self] in
-      // Always release `start()`, even if the observation fails or is cancelled before its first value.
-      defer { firstValueContinuation.finish() }
+      // Always release `start()` and any waiting writer, even if the observation fails or is cancelled.
+      defer {
+        firstValueContinuation.finish()
+        self?.observationDidEnd()
+      }
       do {
         for try await routes in observation.values(in: reader) {
           guard !Task.isCancelled else { break }
-          self?.currentRoutes = routes
+          self?.receive(routes)
           firstValueContinuation.finish()
         }
       } catch is CancellationError {
@@ -74,12 +91,28 @@ public final class RouteService {
     observationTask?.cancel()
     observationTask = nil
     isStarted = false
+    observationDidEnd()
+  }
+
+  public func dismissPendingEditError() {
+    pendingEditError = nil
+  }
+
+  /// Publishes an edit failure for the screen to show (see `pendingEditError`). Also logged.
+  public func publishEditError(_ error: any Error) {
+    Logger.navigation.error("Route edit failed: \(error.localizedDescription, privacy: .public)")
+    pendingEditError = error
   }
 
   // MARK: - Queries
 
   public func route(id: String) -> Route? {
     currentRoutes.first { $0.id == id }
+  }
+
+  /// Routes containing at least one point linked to `waypointID` (in-memory, so safe to call from `body`).
+  public func routes(using waypointID: String) -> [Route] {
+    currentRoutes.filter { route in route.points.contains { $0.waypointID == waypointID } }
   }
 
   /// Next free default name ("Route 1", "Route 2", …), never reusing a number that already exists.
@@ -112,8 +145,7 @@ public final class RouteService {
     try await databaseManager.write { db in
       try RouteRecord.insert(route, in: db)
     }
-    // Reflect immediately; the GRDB observation will confirm with the same data.
-    currentRoutes.insert(route, at: 0)
+    await synchronize { currentRoutes.contains { $0.id == route.id } }
     Logger.database.info("Created route \(route.id, privacy: .public) with \(route.points.count, privacy: .public) points")
     return route
   }
@@ -133,12 +165,77 @@ public final class RouteService {
     }
   }
 
+  /// Replaces the whole ordered point list of a route atomically (reorder, insert, remove, reverse).
+  ///
+  /// The new list is validated like a new route: a one-point route or two identical consecutive points is rejected
+  /// and nothing changes.
+  ///
+  /// - Throws: `RouteError.notFound`, a `RouteError` validation failure, or a `GRDB.DatabaseError` on I/O failure.
+  public func replacePoints(routeID: String, with points: [RoutePoint]) async throws {
+    guard route(id: routeID) != nil else { throw RouteError.notFound }
+    try Route.validate(points: points)
+
+    let now = dateProvider()
+    let persisted = try await databaseManager.write { db -> Bool in
+      guard var header = try RouteRecord.fetchOne(db, key: routeID) else { return false }
+      header.updated_at_unix = now.timeIntervalSince1970
+      try header.update(db)
+      // Delete first: `(route_id, sort_order)` is unique, so rows cannot be rewritten in place while reordering.
+      try RoutePointRecord.filter(RoutePointRecord.Columns.route_id == routeID).deleteAll(db)
+      for (index, point) in points.enumerated() {
+        try RoutePointRecord(domainModel: point, routeID: routeID, sortOrder: index).insert(db)
+      }
+      return true
+    }
+    guard persisted else { throw RouteError.notFound }
+
+    await synchronize { route(id: routeID)?.points == points }
+  }
+
+  /// Inserts a new free point at `index` (`0...count`) of the route as it is *now* (not as it was when the user started
+  /// aiming), so a point placed on the chart is never applied to a stale copy.
+  ///
+  /// - Throws: `RouteError.notFound`, `RouteError.invalidPointIndex` for an out-of-range index,
+  ///   `RouteError.invalidCoordinate` for an invalid position, or any validation / I/O error of `replacePoints`.
+  public func insertPoint(at coordinate: CLLocationCoordinate2D, index: Int, inRoute routeID: String) async throws {
+    guard let current = route(id: routeID) else { throw RouteError.notFound }
+    guard CLLocationCoordinate2DIsValid(coordinate) else { throw RouteError.invalidCoordinate }
+    guard let edited = RoutePointEditing.inserting(RoutePoint(coordinate: coordinate), at: index, into: current.points) else {
+      throw RouteError.invalidPointIndex
+    }
+    try await replacePoints(routeID: routeID, with: edited)
+  }
+
+  /// Creates an independent copy of a route: new identifiers for the route and every point (point ids are global
+  /// primary keys), same positions, waypoint links and color.
+  @discardableResult
+  public func duplicateRoute(id: String) async throws -> Route {
+    guard let source = route(id: id) else { throw RouteError.notFound }
+
+    let now = dateProvider()
+    let copy = Route(
+      name: String(localized: "\(source.name) copy"),
+      colorHex: source.colorHex,
+      isVisible: true,
+      points: source.points.map {
+        RoutePoint(name: $0.name, coordinate: $0.coordinate, waypointID: $0.waypointID)
+      },
+      createdAt: now
+    )
+    try await databaseManager.write { db in
+      try RouteRecord.insert(copy, in: db)
+    }
+    await synchronize { currentRoutes.contains { $0.id == copy.id } }
+    Logger.database.info("Duplicated route \(id, privacy: .public) as \(copy.id, privacy: .public)")
+    return copy
+  }
+
   public func deleteRoute(id: String) async throws {
     let deleted = try await databaseManager.write { db in
       try RouteRecord.deleteOne(db, key: id)
     }
     guard deleted else { throw RouteError.notFound }
-    currentRoutes.removeAll { $0.id == id }
+    await synchronize { !currentRoutes.contains { $0.id == id } }
     Logger.database.info("Deleted route \(id, privacy: .public)")
   }
 
@@ -155,14 +252,105 @@ public final class RouteService {
       return try RouteRecord.fetchDomainRoute(db, id: id)
     }
     guard let updated else { throw RouteError.notFound }
-    if let index = currentRoutes.firstIndex(where: { $0.id == id }) {
-      currentRoutes[index] = updated
-      // Same order as the SQL query: a rename bumps `updatedAt`, so the optimistic copy must move to the top
-      // right away instead of jumping there when the GRDB observation catches up.
-      currentRoutes.sort { lhs, rhs in
-        if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
-        return lhs.createdAt > rhs.createdAt
+    await synchronize {
+      guard let live = route(id: id) else { return false }
+      return live.name == updated.name && live.isVisible == updated.isVisible
+    }
+  }
+
+  // MARK: - Observation Synchronization
+
+  /// Makes `currentRoutes` reflect a write that just committed, without ever applying a local snapshot: the
+  /// database (through the observation) stays the single source of truth.
+  ///
+  /// GRDB may coalesce quick transactions, so a caller's own intermediate state can legitimately never be delivered
+  /// (another write superseded it). The wait therefore ends when:
+  /// - `condition` holds (the delivery reflects the write), or
+  /// - a delivery did not reflect it but the observation has caught up with the database (the write was superseded), or
+  /// - the timeout expires, in which case the database is re-read.
+  ///
+  /// Event-driven (no polling): waiters are resumed by `receive(_:)`, by the timeout, or when the observation ends.
+  private func synchronize(timeout: Duration = .seconds(2), until condition: () -> Bool) async {
+    guard isObserving else {
+      await reloadFromDatabase()
+      return
+    }
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+      let remaining = deadline - ContinuousClock.now
+      guard remaining > .zero else {
+        Logger.database.warning("Route observation did not reflect a write in time; re-reading the database.")
+        await reloadFromDatabase()
+        return
       }
+      await waitForNextDelivery(timeout: remaining)
+      guard isObserving else {
+        await reloadFromDatabase()
+        return
+      }
+      if condition() { return }
+      // The delivery may predate our write (keep waiting) or a later write may have superseded ours (stop waiting).
+      if await isObservationCaughtUp() { return }
+    }
+  }
+
+  /// Suspends until the next observation delivery, the timeout, or the end of the observation — whichever comes first.
+  /// Caller cancellation is deliberately not handled: the write is already committed, so a cancelled caller merely
+  /// waits out the (bounded, 2 s) timeout, and a correct cancellation handler would need to cover the
+  /// cancelled-before-registration race for no functional gain.
+  private func waitForNextDelivery(timeout: Duration) async {
+    let id = UUID()
+    let timeoutTask = Task { [weak self] in
+      try? await Task.sleep(for: timeout)
+      guard !Task.isCancelled else { return }
+      self?.resumeWaiter(id)
+    }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      deliveryWaiters[id] = continuation
+    }
+    timeoutTask.cancel()
+  }
+
+  /// Removing the entry *before* resuming is what makes a simultaneous timeout and delivery safe: only the one that
+  /// finds the entry may resume it.
+  private func resumeWaiter(_ id: UUID) {
+    deliveryWaiters.removeValue(forKey: id)?.resume()
+  }
+
+  private func resumeAllWaiters() {
+    for id in Array(deliveryWaiters.keys) {
+      resumeWaiter(id)
+    }
+  }
+
+  private func receive(_ routes: [Route]) {
+    currentRoutes = routes
+    deliveryCount &+= 1
+    resumeAllWaiters()
+  }
+
+  private func observationDidEnd() {
+    isObserving = false
+    resumeAllWaiters()
+  }
+
+  private func isObservationCaughtUp() async -> Bool {
+    guard let fresh = try? await databaseManager.reader.read({ db in try RouteRecord.fetchDomainRoutes(db) }) else {
+      return false
+    }
+    return fresh == currentRoutes
+  }
+
+  /// Re-reads the database and adopts the result, unless the observation delivered in the meantime (it is then at
+  /// least as fresh, and adopting an older read would regress the state).
+  private func reloadFromDatabase() async {
+    let deliveriesBefore = deliveryCount
+    do {
+      let fresh = try await databaseManager.reader.read { db in try RouteRecord.fetchDomainRoutes(db) }
+      guard deliveryCount == deliveriesBefore else { return }
+      currentRoutes = fresh
+    } catch {
+      Logger.database.error("Failed to reload routes: \(error.localizedDescription, privacy: .public)")
     }
   }
 

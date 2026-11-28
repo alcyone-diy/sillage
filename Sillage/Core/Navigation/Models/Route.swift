@@ -17,6 +17,7 @@ public enum RouteError: LocalizedError, Equatable, Sendable {
   case tooFewPoints
   case consecutiveDuplicatePoints
   case invalidCoordinate
+  case invalidPointIndex
 
   public var errorDescription: String? {
     switch self {
@@ -28,6 +29,8 @@ public enum RouteError: LocalizedError, Equatable, Sendable {
       return String(localized: "Two consecutive route points cannot share the same position.")
     case .invalidCoordinate:
       return String(localized: "A route point has an invalid position.")
+    case .invalidPointIndex:
+      return String(localized: "The point cannot be placed at that position in the route.")
     }
   }
 }

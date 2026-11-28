@@ -150,6 +150,262 @@ struct RouteServiceTests {
     #expect(service.currentRoutes.map(\.id) == [older.id, newer.id])
   }
 
+  // MARK: - Point editing
+
+  @Test("Replacing the points persists the new order and updates the live state immediately")
+  func replacePointsReorders() async throws {
+    let (service, _, db) = try await makeSUT()
+    let route = try await service.createRoute(points: threePoints())
+    let reordered = RoutePointEditing.reversed(route.points)
+
+    try await service.replacePoints(routeID: route.id, with: reordered)
+
+    #expect(service.route(id: route.id)?.points.map(\.id) == reordered.map(\.id))
+    let stored = try await db.reader.read { try RouteRecord.fetchDomainRoute($0, id: route.id) }
+    #expect(stored?.points.map(\.id) == reordered.map(\.id))
+    #expect(stored?.points.count == 3)
+  }
+
+  @Test("An invalid edit is rejected as a whole and leaves the route untouched")
+  func replacePointsRejectsInvalidEdits() async throws {
+    let (service, _, db) = try await makeSUT()
+    let route = try await service.createRoute(points: threePoints())
+    let singlePoint = [route.points[0]]
+    let duplicated = [route.points[0], route.points[0], route.points[2]]
+
+    await #expect(throws: RouteError.tooFewPoints) {
+      try await service.replacePoints(routeID: route.id, with: singlePoint)
+    }
+    await #expect(throws: RouteError.consecutiveDuplicatePoints) {
+      try await service.replacePoints(routeID: route.id, with: duplicated)
+    }
+
+    #expect(service.route(id: route.id)?.points == route.points)
+    let stored = try await db.reader.read { try RouteRecord.fetchDomainRoute($0, id: route.id) }
+    #expect(stored?.points == route.points)
+  }
+
+  @Test("Replacing the points of an unknown route throws notFound")
+  func replacePointsUnknownRoute() async throws {
+    let (service, _, _) = try await makeSUT()
+    let points = threePoints()
+    await #expect(throws: RouteError.notFound) {
+      try await service.replacePoints(routeID: "missing", with: points)
+    }
+  }
+
+  @Test("An edit keeps waypoint links and bumps the route to the top of the list")
+  func replacePointsKeepsLinksAndReorders() async throws {
+    let db = try DatabaseManager.inMemory()
+    let clock = TestClock()
+    let service = RouteService(databaseManager: db, dateProvider: { clock.now() })
+    let waypoints = WaypointService(databaseManager: db)
+    await service.start()
+
+    let waypoint = Waypoint(id: "wpt-1", name: "Phare", coordinate: Self.ileDeRe)
+    try await waypoints.saveWaypoint(waypoint)
+
+    clock.advance()
+    let older = try await service.createRoute(points: [
+      RoutePoint(coordinate: Self.laRochelle),
+      RoutePoint(linkedTo: waypoint),
+      RoutePoint(coordinate: Self.oleron)
+    ])
+    clock.advance()
+    let newer = try await service.createRoute(points: threePoints())
+    #expect(service.currentRoutes.map(\.id) == [newer.id, older.id])
+
+    clock.advance()
+    try await service.replacePoints(routeID: older.id, with: RoutePointEditing.reversed(older.points))
+
+    #expect(service.currentRoutes.map(\.id) == [older.id, newer.id])
+    #expect(service.route(id: older.id)?.points[1].waypointID == "wpt-1")
+  }
+
+  @Test("Inserting adds a free point at the index, based on the route as it is now")
+  func insertPointUsesCurrentRoute() async throws {
+    let (service, _, _) = try await makeSUT()
+    let route = try await service.createRoute(points: threePoints())
+    let inserted = CLLocationCoordinate2D(latitude: 46.05, longitude: -1.02)
+
+    // Another edit lands between "start aiming" and "confirm": the insertion must apply on top of it.
+    try await service.replacePoints(routeID: route.id, with: RoutePointEditing.reversed(route.points))
+    try await service.insertPoint(at: inserted, index: 1, inRoute: route.id)
+
+    let points = try #require(service.route(id: route.id)?.points)
+    #expect(points.count == 4)
+    #expect(points[1].coordinate == inserted)
+    #expect(points[1].waypointID == nil)
+    #expect(points[0].id == route.points[2].id)
+  }
+
+  @Test("Inserting at an invalid index (invalidPointIndex) or position (invalidCoordinate), or into an unknown route, is rejected")
+  func insertPointRejectsInvalidInput() async throws {
+    let (service, _, _) = try await makeSUT()
+    let route = try await service.createRoute(points: threePoints())
+    let valid = CLLocationCoordinate2D(latitude: 46.05, longitude: -1.02)
+    let invalid = CLLocationCoordinate2D(latitude: 500, longitude: 0)
+
+    await #expect(throws: RouteError.invalidPointIndex) {
+      try await service.insertPoint(at: valid, index: 9, inRoute: route.id)
+    }
+    await #expect(throws: RouteError.invalidPointIndex) {
+      try await service.insertPoint(at: valid, index: -1, inRoute: route.id)
+    }
+    await #expect(throws: RouteError.invalidCoordinate) {
+      try await service.insertPoint(at: invalid, index: 1, inRoute: route.id)
+    }
+    await #expect(throws: RouteError.notFound) {
+      try await service.insertPoint(at: valid, index: 1, inRoute: "missing")
+    }
+    #expect(service.route(id: route.id)?.points.count == 3)
+  }
+
+  // MARK: - Concurrent edits
+
+  @Test("Overlapping edits converge to the database state and never leave stale data in memory")
+  func overlappingEditsConvergeToDatabaseState() async throws {
+    // GRDB may coalesce two quick transactions into one observation delivery: an edit whose own state is never
+    // delivered must neither hang nor re-apply its stale snapshot over the newer one. Repeated to catch the race.
+    for iteration in 0..<10 {
+      let (service, _, db) = try await makeSUT()
+      let route = try await service.createRoute(points: threePoints())
+      let forward = route.points
+      let backward = RoutePointEditing.reversed(route.points)
+      let rotated = [route.points[1], route.points[2], route.points[0]]
+
+      async let first: Void = service.replacePoints(routeID: route.id, with: backward)
+      async let second: Void = service.replacePoints(routeID: route.id, with: rotated)
+      async let third: Void = service.replacePoints(routeID: route.id, with: forward)
+      try await first
+      try await second
+      try await third
+
+      // Whatever order the three writes landed in, memory must equal the database (the single source of truth).
+      let stored = try await db.reader.read { try RouteRecord.fetchDomainRoute($0, id: route.id) }
+      try await waitUntil { service.route(id: route.id)?.points == stored?.points }
+      #expect(service.route(id: route.id)?.points == stored?.points, "iteration \(iteration)")
+      #expect(service.currentRoutes.count == 1)
+    }
+  }
+
+  @Test("A service that was never started still reflects its own writes by reading the database")
+  func unstartedServiceReloadsFromDatabase() async throws {
+    let db = try DatabaseManager.inMemory()
+    let service = RouteService(databaseManager: db)
+
+    let route = try await service.createRoute(name: "Solo", points: threePoints())
+    #expect(service.currentRoutes.map(\.id) == [route.id])
+
+    try await service.renameRoute(id: route.id, to: "Renamed")
+    #expect(service.route(id: route.id)?.name == "Renamed")
+
+    try await service.deleteRoute(id: route.id)
+    #expect(service.currentRoutes.isEmpty)
+  }
+
+  @Test("A write after stop() does not wait for the observation: it reads the state back from the database")
+  func writeAfterStopReadsDatabase() async throws {
+    let (service, _, _) = try await makeSUT()
+    service.stop()
+    let route = try await service.createRoute(points: threePoints())
+    #expect(service.route(id: route.id) != nil)
+  }
+
+  @Test("Stopping the service while a write is in flight releases the caller well before the 2 s timeout")
+  func stopDuringWriteReleasesCaller() async throws {
+    let (service, _, _) = try await makeSUT()
+    let points = threePoints()
+    let clock = ContinuousClock()
+    let start = clock.now
+
+    let write = Task { try await service.createRoute(points: points) }
+    // Depending on scheduling, stop() lands before or while the write waits for its delivery; either way the caller
+    // must be released by the end of the observation, not by the timeout.
+    await Task.yield()
+    service.stop()
+    let route = try await write.value
+
+    #expect(clock.now - start < .seconds(1.5))
+    #expect(service.route(id: route.id) != nil)
+  }
+
+  // MARK: - Duplicate & usage
+
+  @Test("Duplicating creates an independent copy: new ids, same positions and links, own name")
+  func duplicateRouteCopiesWithFreshIdentifiers() async throws {
+    let (service, waypoints, db) = try await makeSUT()
+    let waypoint = Waypoint(id: "wpt-1", name: "Phare", coordinate: Self.ileDeRe)
+    try await waypoints.saveWaypoint(waypoint)
+    let original = try await service.createRoute(name: "Tour", points: [
+      RoutePoint(coordinate: Self.laRochelle),
+      RoutePoint(linkedTo: waypoint),
+      RoutePoint(coordinate: Self.oleron)
+    ])
+
+    let copy = try await service.duplicateRoute(id: original.id)
+
+    #expect(copy.id != original.id)
+    #expect(copy.name.contains("Tour"))
+    #expect(Set(copy.points.map(\.id)).isDisjoint(with: Set(original.points.map(\.id))))
+    #expect(copy.points.map(\.coordinate) == original.points.map(\.coordinate))
+    #expect(copy.points.map(\.waypointID) == original.points.map(\.waypointID))
+    #expect(service.currentRoutes.count == 2)
+
+    // Editing the copy never touches the original.
+    try await service.replacePoints(routeID: copy.id, with: RoutePointEditing.reversed(copy.points))
+    let storedOriginal = try await db.reader.read { try RouteRecord.fetchDomainRoute($0, id: original.id) }
+    #expect(storedOriginal?.points == original.points)
+  }
+
+  @Test("Duplicating an unknown route throws notFound")
+  func duplicateUnknownRoute() async throws {
+    let (service, _, _) = try await makeSUT()
+    await #expect(throws: RouteError.notFound) {
+      try await service.duplicateRoute(id: "missing")
+    }
+  }
+
+  @Test("routes(using:) lists only the routes with a point linked to the waypoint")
+  func routesUsingWaypoint() async throws {
+    let (service, waypoints, _) = try await makeSUT()
+    let waypoint = Waypoint(id: "wpt-1", name: "Phare", coordinate: Self.ileDeRe)
+    try await waypoints.saveWaypoint(waypoint)
+
+    let using = try await service.createRoute(name: "Uses", points: [
+      RoutePoint(coordinate: Self.laRochelle), RoutePoint(linkedTo: waypoint)
+    ])
+    try await service.createRoute(name: "Free", points: threePoints())
+
+    #expect(service.routes(using: "wpt-1").map(\.id) == [using.id])
+    #expect(service.routes(using: "other").isEmpty)
+    #expect(service.usageDescription(forWaypointID: "wpt-1")?.contains("Uses") == true)
+    #expect(service.usageDescription(forWaypointID: "other") == nil)
+  }
+
+  @Test("Saving a moved waypoint with detachingRoutePoints keeps routes unchanged and drops the link")
+  func movingWaypointCanDetachRoutePoints() async throws {
+    let (service, waypoints, db) = try await makeSUT()
+    let waypoint = Waypoint(id: "wpt-1", name: "Bouée Nord", coordinate: Self.ileDeRe)
+    try await waypoints.saveWaypoint(waypoint)
+    let route = try await service.createRoute(points: [
+      RoutePoint(coordinate: Self.laRochelle), RoutePoint(linkedTo: waypoint)
+    ])
+
+    let moved = Waypoint(id: "wpt-1", name: "Bouée Nord", coordinate: Self.oleron)
+    try await waypoints.saveWaypoint(moved, detachingRoutePoints: true)
+
+    let storedWaypoint = try await waypoints.fetchWaypoint(id: "wpt-1")
+    #expect(storedWaypoint?.coordinate == Self.oleron)
+
+    let stored = try await db.reader.read { try RouteRecord.fetchDomainRoute($0, id: route.id) }
+    let point = try #require(stored?.points.last)
+    #expect(point.coordinate == Self.ileDeRe)
+    #expect(point.name == "Bouée Nord")
+    #expect(point.waypointID == nil)
+    try await waitUntil { service.route(id: route.id)?.points.last?.waypointID == nil }
+  }
+
   // MARK: - Waypoint link semantics
 
   @Test("Deleting a linked waypoint detaches the point but keeps its position and name (route never breaks)")
