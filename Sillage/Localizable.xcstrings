@@ -56,6 +56,16 @@
     "%lld" : {
 
     },
+    "%lld → %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld → %2$lld"
+          }
+        }
+      }
+    },
     "%lld of %lld checked" : {
       "localizations" : {
         "en" : {
@@ -68,6 +78,22 @@
     },
     "%lld offline charts" : {
 
+    },
+    "%lld point · add at least one more" : {
+
+    },
+    "%lld points" : {
+
+    },
+    "%lld points · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld points · %2$@"
+          }
+        }
+      }
     },
     "%lld steps" : {
 
@@ -126,6 +152,12 @@
     "A rapid pressure drop has been detected. Prepare for worsening conditions." : {
 
     },
+    "A route needs at least 2 points." : {
+
+    },
+    "A route point has an invalid position." : {
+
+    },
     "A storage error occurred. Please try again." : {
 
     },
@@ -147,10 +179,16 @@
     "Active Track" : {
 
     },
+    "Add Point" : {
+
+    },
     "Add Step" : {
 
     },
     "Adjust Position" : {
+
+    },
+    "Aim the crosshair, then tap Add Point" : {
 
     },
     "Alarm Armed" : {
@@ -229,6 +267,9 @@
 
     },
     "Are you sure you want to delete this offline chart package? This action cannot be undone." : {
+
+    },
+    "Are you sure you want to delete this route? This action cannot be undone." : {
 
     },
     "Are you sure you want to delete this track? This action cannot be undone." : {
@@ -353,6 +394,9 @@
 
     },
     "Characteristics" : {
+
+    },
+    "Chart" : {
 
     },
     "Chart Name" : {
@@ -550,6 +594,12 @@
     "Delete Offline Chart?" : {
 
     },
+    "Delete Route" : {
+
+    },
+    "Delete Route?" : {
+
+    },
     "Delete Track?" : {
 
     },
@@ -584,6 +634,12 @@
 
     },
     "DISARM ANCHOR" : {
+
+    },
+    "Discard" : {
+
+    },
+    "Discard Route?" : {
 
     },
     "Discover GeoGarage" : {
@@ -801,6 +857,9 @@
 
     },
     "File system error: %@." : {
+
+    },
+    "Finish" : {
 
     },
     "Format" : {
@@ -1025,6 +1084,9 @@
     "Invalid tile URL: %@" : {
 
     },
+    "Keep Editing" : {
+
+    },
     "Lash down dinghy, stow loose gear, and secure galley equipment." : {
 
     },
@@ -1032,6 +1094,9 @@
 
     },
     "Legal & Licenses" : {
+
+    },
+    "Legs" : {
 
     },
     "Length" : {
@@ -1184,6 +1249,9 @@
     "New Waypoint" : {
 
     },
+    "Next point snaps to %@" : {
+
+    },
     "No active recording to stop." : {
 
     },
@@ -1215,6 +1283,9 @@
 
     },
     "No Offline Charts" : {
+
+    },
+    "No saved routes yet" : {
 
     },
     "No saved tracks yet" : {
@@ -1344,6 +1415,9 @@
     "Please select or create a category for your checklist." : {
 
     },
+    "Point %lld" : {
+
+    },
     "Point Information" : {
 
     },
@@ -1446,6 +1520,21 @@
     "Rode Scope Determination" : {
 
     },
+    "Route" : {
+
+    },
+    "Route name" : {
+
+    },
+    "Route Not Found" : {
+
+    },
+    "Route not found in the database." : {
+
+    },
+    "Routes" : {
+
+    },
     "Routine" : {
 
     },
@@ -1474,7 +1563,13 @@
         }
       }
     },
+    "Same position as the previous point" : {
+
+    },
     "Save" : {
+
+    },
+    "Saved Routes" : {
 
     },
     "Saved Tracks" : {
@@ -1645,6 +1740,9 @@
     "Storm Warning (Low)" : {
 
     },
+    "Summary" : {
+
+    },
     "Sunrise" : {
 
     },
@@ -1688,6 +1786,9 @@
 
     },
     "The application has been closed by iOS. Active services (like tracking or anchor watch) have been stopped." : {
+
+    },
+    "The points you placed will be lost." : {
 
     },
     "The provided URL is not a valid file." : {
@@ -1818,10 +1919,16 @@
     "Tuck in reef 1 or 2 before boat becomes over-canvassed." : {
 
     },
+    "Two consecutive route points cannot share the same position." : {
+
+    },
     "Unable to load category details. Please try again." : {
 
     },
     "Unable to load checklist categories. Please try again." : {
+
+    },
+    "Unable to Save Route" : {
 
     },
     "Unable to verify available storage space. Download cancelled to protect existing offline charts." : {
@@ -1831,6 +1938,9 @@
 
     },
     "Unchecked" : {
+
+    },
+    "Undo" : {
 
     },
     "Unknown" : {
@@ -1976,6 +2086,9 @@
 
     },
     "Zenith 102° (-12°)" : {
+
+    },
+    "Zoom to Route" : {
 
     }
   },
