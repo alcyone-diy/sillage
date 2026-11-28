@@ -399,6 +399,33 @@ public final class DatabaseManager: Sendable {
       try db.create(index: "idx_route_point_waypoint_id", on: "route_point", columns: ["waypoint_id"])
     }
 
+    migrator.registerMigration("v16_active_route") { db in
+      // Singleton progress of the route being sailed. The geometry stays in `route_point` (locked while active), so
+      // only direction, target and leg origin are stored. `ON DELETE CASCADE` is a safety net: the UI refuses to
+      // delete the active route.
+      try db.create(table: "active_route") { t in
+        t.column("id", .integer).primaryKey()
+        t.column("route_id", .text)
+          .notNull()
+          .references("route", column: "id", onDelete: .cascade)
+        t.column("direction", .text).notNull()
+        t.column("target_index", .integer).notNull()
+        t.column("origin_mode", .text).notNull()
+        t.column("origin_latitude_deg", .double)
+        t.column("origin_longitude_deg", .double)
+        t.column("activated_at_unix", .double).notNull()
+
+        t.check(sql: "id = 1")
+        t.check(sql: "direction IN ('forward', 'backward')")
+        t.check(sql: "target_index >= 0")
+        t.check(sql: "origin_mode IN ('planned', 'boat')")
+        t.check(sql: "(origin_latitude_deg IS NULL) = (origin_longitude_deg IS NULL)")
+        t.check(sql: "origin_mode = 'boat' OR origin_latitude_deg IS NULL")
+        t.check(sql: "origin_latitude_deg IS NULL OR (origin_latitude_deg BETWEEN -90 AND 90)")
+        t.check(sql: "origin_longitude_deg IS NULL OR (origin_longitude_deg BETWEEN -180 AND 180)")
+      }
+    }
+
     return migrator
   }
 }

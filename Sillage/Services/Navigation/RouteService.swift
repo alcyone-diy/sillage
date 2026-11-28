@@ -23,6 +23,10 @@ public final class RouteService {
 
   public private(set) var currentRoutes: [Route] = []
 
+  /// The route being sailed, if any. Its geometry cannot be edited or deleted: the boat is steering by it. Set by
+  /// `ActiveRouteService`, which owns the navigation state.
+  public private(set) var lockedRouteID: String?
+
   /// Edit failure raised from a flow whose ViewModel may no longer exist when it fails (placing a point on the chart
   /// suspends the panel, which on iPhone tears the detail screen down). The service has the app's lifetime, so the
   /// screen reads it back when it reappears and consumes it with `dismissPendingEditError()`.
@@ -104,10 +108,21 @@ public final class RouteService {
     pendingEditError = error
   }
 
+  public func setLockedRoute(id: String?) {
+    guard lockedRouteID != id else { return }
+    lockedRouteID = id
+  }
+
   // MARK: - Queries
 
   public func route(id: String) -> Route? {
     currentRoutes.first { $0.id == id }
+  }
+
+  /// Whether the waypoint is a point of the route being sailed. Moving it would shift a mark the boat is steering to.
+  public func isWaypointInLockedRoute(_ waypointID: String) -> Bool {
+    guard let lockedRouteID, let route = route(id: lockedRouteID) else { return false }
+    return route.points.contains { $0.waypointID == waypointID }
   }
 
   /// Routes containing at least one point linked to `waypointID` (in-memory, so safe to call from `body`).
@@ -173,6 +188,7 @@ public final class RouteService {
   /// - Throws: `RouteError.notFound`, a `RouteError` validation failure, or a `GRDB.DatabaseError` on I/O failure.
   public func replacePoints(routeID: String, with points: [RoutePoint]) async throws {
     guard route(id: routeID) != nil else { throw RouteError.notFound }
+    guard routeID != lockedRouteID else { throw RouteError.routeIsActive }
     try Route.validate(points: points)
 
     let now = dateProvider()
@@ -231,6 +247,7 @@ public final class RouteService {
   }
 
   public func deleteRoute(id: String) async throws {
+    guard id != lockedRouteID else { throw RouteError.routeIsActive }
     let deleted = try await databaseManager.write { db in
       try RouteRecord.deleteOne(db, key: id)
     }

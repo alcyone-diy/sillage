@@ -13,6 +13,18 @@ import GRDB
 import Observation
 import OSLog
 
+/// Why a Go To could not be started.
+public enum ActiveNavigationError: LocalizedError, Equatable, Sendable {
+  case routeInProgress
+
+  public var errorDescription: String? {
+    switch self {
+    case .routeInProgress:
+      return String(localized: "A route is being sailed. Stop it before starting a Go To.")
+    }
+  }
+}
+
 /// Domain orchestrator owning the active point-to-point navigation leg ("Go To") and its real-time
 /// geodesic telemetry (`BTW`, `RNG`, `XTE`).
 ///
@@ -28,6 +40,15 @@ public final class ActiveNavigationService {
   // MARK: - Observable Domain State
 
   public private(set) var activeLeg: ActiveNavigationLeg?
+
+  /// Set by `ActiveRouteService`. Only one navigation can be active, and a Go To must never silently replace the route
+  /// the boat is sailing (a stray tap on a buoy would drop it), so starting one is refused until the route is stopped.
+  public private(set) var isRouteInProgress = false
+
+  public func setRouteInProgress(_ isInProgress: Bool) {
+    guard isRouteInProgress != isInProgress else { return }
+    isRouteInProgress = isInProgress
+  }
 
   public var goToWaypointID: String? {
     activeLeg?.waypoint.id
@@ -171,6 +192,8 @@ public final class ActiveNavigationService {
       Logger.navigation.info("Active GoTo navigation cancelled.")
       return
     }
+
+    guard !isRouteInProgress else { throw ActiveNavigationError.routeInProgress }
 
     let snapshotState = resolveCurrentInstrumentState()
     let initialOrigin = ActiveNavigationEvaluator.eligibleOriginCoordinate(from: snapshotState)
