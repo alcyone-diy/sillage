@@ -297,7 +297,6 @@ final class AppEnvironment {
     geoGarageSessionService.start()
 
     let chartViewModel = ChartViewModel(
-      positioningService: navServices.positioningService,
       instrumentDampingService: navServices.instrumentDampingService,
       preferencesService: preferencesService,
       chartCatalogService: chartCatalogService,

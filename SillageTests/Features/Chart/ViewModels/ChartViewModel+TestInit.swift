@@ -70,7 +70,6 @@ extension ChartViewModel {
       return session
     }()
     self.init(
-      positioningService: positioningService,
       instrumentDampingService: instrumentDampingService,
       preferencesService: preferencesService,
       chartCatalogService: resolvedCatalogService,
