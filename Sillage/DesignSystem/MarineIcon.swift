@@ -13,6 +13,7 @@ import SwiftUI
 enum MarineIcon: String {
     // Entities
     case waypoint = "mappin.and.ellipse"
+    case route = "arrow.triangle.turn.up.right.diamond"
     case track = "point.topleft.down.curvedto.point.bottomright.up"
     case instruments = "barometer"
     case anchorAlarm = "location.viewfinder"
@@ -26,6 +27,7 @@ enum MarineIcon: String {
     case save = "checkmark"
     case close = "xmark"
     case delete = "trash"
+    case undo = "arrow.uturn.backward"
     case edit = "pencil"
     case details = "info.circle"
     case share = "square.and.arrow.up"

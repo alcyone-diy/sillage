@@ -33,6 +33,8 @@ public final class PanelManagerViewModel {
     case settings
     case tracks
     case waypoints
+    case routes
+    case routeDetail(String)
     case trackSessionDetail(sessionID: TrackSession.ID, session: TrackSession? = nil)
     case waypointDetail(String, waypoint: Waypoint? = nil)
     case waypointDraft(CoordinateWrapper)

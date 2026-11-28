@@ -77,6 +77,9 @@ struct ContentView: View {
         } else if chartViewModel.waypointAdjustmentSession != nil {
           WaypointAdjustHUD()
             .transition(.opacity)
+        } else if chartViewModel.routeBuilderViewModel.isActive {
+          RouteBuilderHUD()
+            .transition(.opacity)
         }
 
         if let highlight = chartViewModel.highlightedOfflineRegion, !chartViewModel.isActionConfirmationCardActive {

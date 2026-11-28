@@ -60,6 +60,7 @@ final class ChartViewModel {
       return anchorViewModel.isAdjustingAnchor ||
              anchorViewModel.isPreparingDropAnchor ||
              waypointAdjustmentSession != nil ||
+             routeBuilderViewModel.isActive ||
              _isActionConfirmationCardActiveOverride
     }
     set {
@@ -130,6 +131,7 @@ final class ChartViewModel {
   let anchorViewModel: AnchorViewModel
   let calloutViewModel = MapCalloutViewModel()
   let measureToolViewModel = MeasureToolViewModel()
+  let routeBuilderViewModel = RouteBuilderViewModel()
   @ObservationIgnored private var lastPositionedDraftID: String?
   @ObservationIgnored private var lastPositionedDraftCoordinate: CLLocationCoordinate2D?
   
@@ -1079,6 +1081,19 @@ final class ChartViewModel {
     waypointAdjustmentSession = nil
     session?.onConfirm(coordinate)
     refreshWaypoints()
+  }
+
+  // MARK: - Route Building
+
+  /// Starts the on-chart route creation session. Free camera mode is forced so the vessel-follow logic can never
+  /// move the map under the crosshair while the user is placing points.
+  func startRouteBuilding(
+    routeService: RouteService,
+    onCancel: @MainActor @escaping () -> Void,
+    onSaved: @MainActor @escaping (Route) -> Void
+  ) {
+    trackingMode = .free
+    routeBuilderViewModel.start(routeService: routeService, onCancel: onCancel, onSaved: onSaved)
   }
 
   /// Returns whether a coordinate is currently visible in the visible map area.

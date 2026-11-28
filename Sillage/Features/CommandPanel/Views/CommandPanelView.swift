@@ -19,6 +19,7 @@ struct CommandPanelView: View {
   @Environment(AppEnvironment.self) private var appEnvironment
   @Environment(\.marineTheme) private var marineTheme
   @Environment(WaypointService.self) private var waypointService
+  @Environment(RouteService.self) private var routeService
   @Environment(ActiveNavigationService.self) private var activeNavigationService
   @Environment(TrackRecordingService.self) private var trackRecordingService
   @Environment(BarometerViewModel.self) private var barometerViewModel
@@ -163,6 +164,16 @@ struct CommandPanelView: View {
       }
       .marineListCell()
 
+      NavigationLink(value: PanelManagerViewModel.CommandDestination.routes) {
+        Label {
+          Text("Routes").foregroundStyle(.primary)
+        } icon: {
+          Image(marineIcon: .route).foregroundStyle(.blue)
+        }
+        .marineFont(.body)
+      }
+      .marineListCell()
+
       NavigationLink(value: PanelManagerViewModel.CommandDestination.offlineCharts) {
         HStack(spacing: MarineTheme.Spacing.medium) {
           Image(marineIcon: .offlineChart)
@@ -237,6 +248,10 @@ struct CommandPanelView: View {
         waypointService: waypointService,
         activeNavigationService: activeNavigationService
       )
+    case .routes:
+      RouteListView()
+    case .routeDetail(let id):
+      RouteDetailContainer(routeID: id, routeService: routeService)
     case .trackSessionDetail(let sessionID, let session):
       TrackDetailView(
         sessionID: sessionID,
