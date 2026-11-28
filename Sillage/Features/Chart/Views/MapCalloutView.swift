@@ -439,11 +439,10 @@ struct MapCalloutView: View {
       Button {
         guard let targetCoord = calloutViewModel.targetCoordinate else { return }
         let waypointService = self.waypointService
-        let chartViewModel = self.chartViewModel
         let appViewModel = self.appViewModel
         let calloutViewModel = self.calloutViewModel
-        Task { @MainActor [weak waypointService, weak chartViewModel, weak appViewModel, weak calloutViewModel] in
-          guard let waypointService, let chartViewModel, let appViewModel, let calloutViewModel else { return }
+        Task { @MainActor [weak waypointService, weak appViewModel, weak calloutViewModel] in
+          guard let waypointService, let appViewModel, let calloutViewModel else { return }
           let defaultName = await waypointService.generateDefaultName()
           Logger.navigation.info("Initiating waypoint creation draft from map target")
           let draftCoord = CoordinateWrapper(coordinate: targetCoord, defaultName: defaultName)

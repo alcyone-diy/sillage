@@ -98,14 +98,15 @@ struct GeoGarageSessionServiceTests {
     let catalog = ChartCatalogService(preferencesService: prefs, configuration: config)
     let messageService = MessageService()
 
-    var isNavOrRecordingActive = false
+    // A reference box: a `@MainActor` closure is implicitly `Sendable` and cannot capture a mutable local.
+    let isNavOrRecordingActive = NavigationActivityFlag()
     let sut = GeoGarageSessionService(
       authService: authService,
       chartCatalogService: catalog,
       messageService: messageService,
       keychainManager: MockKeychainManager(),
       configuration: config,
-      isNavigationOrRecordingActive: { isNavOrRecordingActive }
+      isNavigationOrRecordingActive: { isNavOrRecordingActive.isActive }
     )
 
     let layers = [
@@ -119,10 +120,10 @@ struct GeoGarageSessionServiceTests {
     #expect(catalog.currentChartSource == .openSeaMap)
 
     // 2. Active GoTo or track recording preserves OpenSeaMap even on initialSetup
-    isNavOrRecordingActive = true
+    isNavOrRecordingActive.isActive = true
     sut.handleLoginSuccess(context: .initialSetup, availableLayers: layers)
     #expect(catalog.currentChartSource == .openSeaMap)
-    isNavOrRecordingActive = false
+    isNavOrRecordingActive.isActive = false
 
     // 3. Local MBTiles chart is never overwritten on initialSetup
     let localURL = URL(fileURLWithPath: "/tmp/Charts/belle_ile.mbtiles")
@@ -307,4 +308,10 @@ struct GeoGarageSessionServiceTests {
     #expect(messageService.messages.isEmpty)
     #expect(sut.availableLayers.isEmpty)
   }
+}
+
+/// Mutable flag read by the `isNavigationOrRecordingActive` closure under test.
+@MainActor
+private final class NavigationActivityFlag {
+  var isActive = false
 }
