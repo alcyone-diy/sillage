@@ -1623,6 +1623,9 @@
     "Route complete" : {
 
     },
+    "Route in progress" : {
+
+    },
     "Route navigation, waypoint %lld of %lld" : {
       "localizations" : {
         "en" : {

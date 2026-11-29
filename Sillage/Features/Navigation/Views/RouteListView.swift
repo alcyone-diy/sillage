@@ -39,7 +39,7 @@ struct RouteListView: View {
             let isSailed = route.id == routeService.lockedRouteID
 
             NavigationLink(value: PanelManagerViewModel.CommandDestination.routeDetail(route.id)) {
-              RouteRowView(route: route)
+              RouteRowView(route: route, isSailed: isSailed)
             }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
               if isSailed {
@@ -201,6 +201,8 @@ struct RouteListView: View {
 
 private struct RouteRowView: View {
   let route: Route
+  let isSailed: Bool
+  @Environment(\.marineTheme) private var marineTheme
   @Environment(\.locale) private var locale
 
   var body: some View {
@@ -217,12 +219,33 @@ private struct RouteRowView: View {
 
       Spacer()
 
-      if !route.isVisible {
-        Image(marineIcon: .visibilityOff)
-          .foregroundStyle(.secondary)
+      // Only positive states get an icon (in progress, shown on the chart): a hidden route is the default look,
+      // so it carries no marker. The sailed route is always drawn on the chart (even if flagged hidden), so the eye
+      // would add nothing there.
+      if isSailed {
+        Image(marineIcon: .start)
+          .foregroundStyle(marineTheme.colors.primary)
+          .marineFont(.body)
+      } else if route.isVisible {
+        Image(marineIcon: .visibilityOn)
+          .foregroundStyle(marineTheme.colors.primary)
           .marineFont(.body)
       }
     }
+    // The icons are redundant for VoiceOver: their meaning is folded into the row label instead.
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(accessibilityLabel)
+  }
+
+  private var accessibilityLabel: Text {
+    let state: String? = if isSailed {
+      String(localized: "Route in progress")
+    } else if route.isVisible {
+      String(localized: "Visible on chart")
+    } else {
+      nil
+    }
+    return Text([route.name, subtitle, state].compactMap { $0 }.joined(separator: ", "))
   }
 
   private var subtitle: String {
