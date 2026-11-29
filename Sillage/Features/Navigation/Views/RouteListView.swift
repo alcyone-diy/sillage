@@ -226,26 +226,28 @@ private struct RouteRowView: View {
         Image(marineIcon: .start)
           .foregroundStyle(marineTheme.colors.primary)
           .marineFont(.body)
+          .accessibilityHidden(true)
       } else if route.isVisible {
         Image(marineIcon: .visibilityOn)
           .foregroundStyle(marineTheme.colors.primary)
           .marineFont(.body)
+          .accessibilityHidden(true)
       }
     }
-    // The icons are redundant for VoiceOver: their meaning is folded into the row label instead.
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(accessibilityLabel)
+    // Combine (not a hand-built label) so any element added to the row is read by VoiceOver without further wiring.
+    // The icons are hidden: their meaning is spoken as the element's value instead.
+    .accessibilityElement(children: .combine)
+    .accessibilityValue(accessibilityState ?? Text(verbatim: ""))
   }
 
-  private var accessibilityLabel: Text {
-    let state: String? = if isSailed {
-      String(localized: "Route in progress")
+  private var accessibilityState: Text? {
+    if isSailed {
+      Text("Route in progress")
     } else if route.isVisible {
-      String(localized: "Visible on chart")
+      Text("Visible on chart")
     } else {
       nil
     }
-    return Text([route.name, subtitle, state].compactMap { $0 }.joined(separator: ", "))
   }
 
   private var subtitle: String {
