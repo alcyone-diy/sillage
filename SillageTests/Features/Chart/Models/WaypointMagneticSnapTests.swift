@@ -161,4 +161,69 @@ final class WaypointMagneticSnapTests: XCTestCase {
 
     XCTAssertEqual(result?.waypointID, "wp-closer")
   }
+
+  func testSnapResultIsAlignedOnlyWhenTheReticleIsOnTheWaypoint() {
+    let coordinate = CLLocationCoordinate2D(latitude: 47.0, longitude: -3.0)
+    func snap(at point: CGPoint) -> WaypointSnapResult? {
+      WaypointMagneticSnap.evaluate(
+        reticlePoint: reticle,
+        candidates: [WaypointSnapCandidate(id: "wp", coordinate: coordinate, screenPoint: point)],
+        currentlySnappedID: nil,
+        attachRadius: 16,
+        detachHysteresis: 6
+      )
+    }
+
+    XCTAssertEqual(snap(at: reticle)?.isAligned, true)
+    // A quarter of a point: below what a pixel can show.
+    XCTAssertEqual(snap(at: CGPoint(x: 200.25, y: 300))?.isAligned, true)
+    // 10 pt away: attached, but the map still has to be pulled onto it.
+    XCTAssertEqual(snap(at: CGPoint(x: 210, y: 300))?.isAligned, false)
+  }
+
+  // MARK: - Holding (zoom, programmatic move, session start): keep, never pull
+
+  private func holding(
+    attachedID: String?,
+    candidates: [WaypointSnapCandidate]
+  ) -> WaypointSnapResult? {
+    WaypointMagneticSnap.evaluateHolding(
+      reticlePoint: reticle,
+      candidates: candidates,
+      attachedID: attachedID,
+      isGloveMode: false
+    )
+  }
+
+  private func candidate(_ id: String, dx: CGFloat, dy: CGFloat = 0) -> WaypointSnapCandidate {
+    WaypointSnapCandidate(
+      id: id,
+      coordinate: CLLocationCoordinate2D(latitude: 47.0, longitude: -3.0),
+      screenPoint: CGPoint(x: reticle.x + dx, y: reticle.y + dy)
+    )
+  }
+
+  func testHoldingKeepsTheAttachedWaypointWithinTheDetachRadius() {
+    // 20 pt: beyond the 16 pt attach radius, inside 16 + 6 = 22 pt.
+    XCTAssertEqual(holding(attachedID: "held", candidates: [candidate("held", dx: 20)])?.waypointID, "held")
+    // 25 pt: released.
+    XCTAssertNil(holding(attachedID: "held", candidates: [candidate("held", dx: 25)]))
+  }
+
+  func testHoldingNeverAcquiresAWaypointFromADistance() {
+    // 10 pt away, well inside the attach radius: a user pan would attach it, a zoom or a programmatic move must not.
+    XCTAssertNil(holding(attachedID: nil, candidates: [candidate("near", dx: 10)]))
+    // Not even when another waypoint is attached but gone: no hand-over to the neighbor.
+    XCTAssertNil(holding(attachedID: "gone", candidates: [candidate("near", dx: 10)]))
+  }
+
+  func testHoldingAttachesAWaypointTheCrosshairIsAlreadyExactlyOn() {
+    XCTAssertEqual(holding(attachedID: nil, candidates: [candidate("on-top", dx: 0.3)])?.waypointID, "on-top")
+    XCTAssertNil(holding(attachedID: nil, candidates: [candidate("almost", dx: 1.5)]))
+  }
+
+  func testHoldingPrefersTheAttachedWaypointOverACloserNeighbor() {
+    let result = holding(attachedID: "held", candidates: [candidate("held", dx: 12), candidate("closer", dx: 5)])
+    XCTAssertEqual(result?.waypointID, "held")
+  }
 }

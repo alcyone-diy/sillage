@@ -545,6 +545,101 @@ final class ChartViewModelTests: XCTestCase {
     XCTAssertFalse(preferencesService.isOpenSeaMapOverlayEnabled)
   }
 
+  func testRoutePointPlacementReceivesTheAttachedWaypoint() {
+    let viewModel = makeChartViewModel()
+    let waypoint = Waypoint(id: "wpt-1", name: "Phare", coordinate: CLLocationCoordinate2D(latitude: 46.0, longitude: -1.0))
+    var received: (CLLocationCoordinate2D, Waypoint?)?
+
+    viewModel.startRoutePointPlacement(
+      initialCoordinate: nil,
+      title: "Place",
+      onCancel: {},
+      onConfirm: { received = ($0, $1) }
+    )
+    XCTAssertEqual(viewModel.waypointAdjustmentSession?.snapsToWaypoints, true)
+
+    viewModel.confirmWaypointPositionAdjustment(to: waypoint.coordinate, snappedTo: waypoint)
+
+    XCTAssertEqual(received?.1?.id, "wpt-1")
+    XCTAssertEqual(received?.0.latitude, 46.0)
+    XCTAssertNil(viewModel.waypointAdjustmentSession)
+  }
+
+  func testRoutePointPlacementWithoutAttachmentGivesNoWaypoint() {
+    let viewModel = makeChartViewModel()
+    var received: (CLLocationCoordinate2D, Waypoint?)?
+
+    viewModel.startRoutePointPlacement(initialCoordinate: nil, title: "Place", onCancel: {}, onConfirm: { received = ($0, $1) })
+    viewModel.confirmWaypointPositionAdjustment(to: CLLocationCoordinate2D(latitude: 45.5, longitude: -1.5))
+
+    XCTAssertNotNil(received)
+    XCTAssertNil(received?.1)
+  }
+
+  func testMagneticPlacementIsOnlyActiveWhilePlacingARoutePoint() {
+    let viewModel = makeChartViewModel()
+    XCTAssertFalse(viewModel.isMagneticPlacementActive)
+
+    viewModel.startRoutePointPlacement(initialCoordinate: nil, title: "Place", onCancel: {}, onConfirm: { _, _ in })
+    XCTAssertTrue(viewModel.isMagneticPlacementActive)
+    viewModel.cancelWaypointPositionAdjustment()
+    XCTAssertFalse(viewModel.isMagneticPlacementActive)
+
+    // Moving a waypoint or the anchor must never be pulled onto another waypoint.
+    viewModel.startWaypointPositionAdjustment(initialCoordinate: nil, onCancel: {}, onConfirm: { _ in })
+    XCTAssertFalse(viewModel.isMagneticPlacementActive)
+  }
+
+  func testNoAttachedWaypointIsExposedOutsideAPlacementSession() {
+    let viewModel = makeChartViewModel()
+    // A leftover identifier (the previous placement ended while attached) must never reach a position adjustment.
+    viewModel.magneticAimWaypointID = "leftover"
+    XCTAssertFalse(viewModel.isMagneticPlacementActive)
+    XCTAssertNil(viewModel.magneticAimWaypoint)
+
+    viewModel.startWaypointPositionAdjustment(initialCoordinate: nil, onCancel: {}, onConfirm: { _ in })
+    XCTAssertNil(viewModel.magneticAimWaypoint)
+  }
+
+  func testPlacementSessionsStartAndEndWithNothingAttached() {
+    let viewModel = makeChartViewModel()
+
+    viewModel.magneticAimWaypointID = "stale"
+    viewModel.startRoutePointPlacement(initialCoordinate: nil, title: "Place", onCancel: {}, onConfirm: { _, _ in })
+    XCTAssertNil(viewModel.magneticAimWaypointID)
+
+    viewModel.magneticAimWaypointID = "wpt"
+    viewModel.cancelWaypointPositionAdjustment()
+    XCTAssertNil(viewModel.magneticAimWaypointID)
+
+    viewModel.startRoutePointPlacement(initialCoordinate: nil, title: "Place", onCancel: {}, onConfirm: { _, _ in })
+    viewModel.magneticAimWaypointID = "wpt"
+    viewModel.confirmWaypointPositionAdjustment(to: CLLocationCoordinate2D(latitude: 46, longitude: -1))
+    XCTAssertNil(viewModel.magneticAimWaypointID)
+  }
+
+  func testMagneticAimOnlyResolvesSavedWaypoints() {
+    let viewModel = makeChartViewModel()
+    // The target of a route being sailed is a snap candidate too, but it is not a waypoint: it can never be linked.
+    viewModel.magneticAimWaypointID = "route-point-id"
+    XCTAssertNil(viewModel.magneticAimWaypoint)
+    viewModel.magneticAimWaypointID = nil
+    XCTAssertNil(viewModel.magneticAimWaypoint)
+  }
+
+  func testPlainPositionAdjustmentNeverSnapsToWaypoints() {
+    let viewModel = makeChartViewModel()
+    var confirmed: CLLocationCoordinate2D?
+    // A waypoint being moved (or the anchor) must not be pulled onto another waypoint.
+    viewModel.startWaypointPositionAdjustment(initialCoordinate: nil, onCancel: {}, onConfirm: { confirmed = $0 })
+    XCTAssertEqual(viewModel.waypointAdjustmentSession?.snapsToWaypoints, false)
+
+    let other = Waypoint(id: "other", name: "Other", coordinate: CLLocationCoordinate2D(latitude: 46.0, longitude: -1.0))
+    viewModel.confirmWaypointPositionAdjustment(to: CLLocationCoordinate2D(latitude: 45.0, longitude: -2.0), snappedTo: other)
+
+    XCTAssertEqual(confirmed?.latitude, 45.0)
+  }
+
   private func makeChartViewModel() -> ChartViewModel {
     let positioningService = MockPositioningService()
     let preferencesService = MockPreferencesService()

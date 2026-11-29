@@ -30,11 +30,11 @@ final class CalloutAimingController {
   private(set) var hasDraggedDuringLongPress: Bool = false
   private var longPressBeganPoint: CGPoint?
 
-  private(set) var isMagneticRecentering: Bool = false
-  private(set) var isStartingMagneticRecenter: Bool = false
-  private(set) var isUserPanMoveActive: Bool = false
+  /// Pan-inertia capture and recenter state, shared with the route point placement crosshair.
+  private let capture = MagneticPanCapture()
+  var isMagneticRecentering: Bool { capture.isMagneticRecentering }
+  var isStartingMagneticRecenter: Bool { capture.isStartingMagneticRecenter }
   private(set) var isZoomMoveActive: Bool = false
-  private(set) var panStartWaypointID: String?
 
   private let snapFeedbackGenerator = UISelectionFeedbackGenerator()
   private var lastLongPressUpdateTime: CFTimeInterval = 0
@@ -82,29 +82,12 @@ final class CalloutAimingController {
     hypot(currentPoint.x - beganPoint.x, currentPoint.y - beganPoint.y) >= threshold
   }
 
-  /// Evaluates whether an already-locked waypoint remains within its detach radius during a zoom gesture
-  /// without ever acquiring a new neighboring waypoint.
-  nonisolated static func evaluateLockedWaypointRetention(
-    reticlePoint: CGPoint,
-    waypointScreenPoint: CGPoint,
-    waypointID: String,
-    coordinate: CLLocationCoordinate2D,
-    detachRadius: CGFloat
-  ) -> WaypointSnapResult? {
-    let offset = CGSize(
-      width: waypointScreenPoint.x - reticlePoint.x,
-      height: waypointScreenPoint.y - reticlePoint.y
-    )
-    guard hypot(offset.width, offset.height) <= detachRadius else { return nil }
-    return WaypointSnapResult(waypointID: waypointID, coordinate: coordinate, visualOffset: offset)
-  }
-
   /// Begins a long-press session at `touchPoint` (testable state entry point).
   func beginLongPressSession(at touchPoint: CGPoint, now: CFTimeInterval = CACurrentMediaTime()) {
     isLongPressActive = true
     hasDraggedDuringLongPress = false
     longPressBeganPoint = touchPoint
-    isMagneticRecentering = false
+    capture.reset()
     lastLongPressUpdateTime = now
   }
 
@@ -138,7 +121,7 @@ final class CalloutAimingController {
     calloutViewModel: MapCalloutViewModel,
     isMeasureActive: Bool
   ) -> Bool {
-    !isStartingMagneticRecenter &&
+    !capture.isStartingMagneticRecenter &&
     !isLongPressActive &&
     calloutViewModel.isCalloutVisible &&
     !isMeasureActive
@@ -147,12 +130,7 @@ final class CalloutAimingController {
   /// Executes a synchronous camera recenter onto a magnetically captured waypoint while holding the
   /// `isStartingMagneticRecenter` re-entrancy guard across the stack frame.
   func performMagneticRecenter(_ synchronousCenterAction: () -> Void) {
-    isMagneticRecentering = true
-    isUserPanMoveActive = false
-    panStartWaypointID = nil
-    isStartingMagneticRecenter = true
-    defer { isStartingMagneticRecenter = false }
-    synchronousCenterAction()
+    capture.performRecenter(synchronousCenterAction)
   }
 
   // MARK: - Viewport Resize Handling
@@ -376,13 +354,15 @@ final class CalloutAimingController {
     theme: MarineTheme,
     snapCandidatesProvider: (MLNMapView) -> [WaypointSnapCandidate]
   ) {
+    let isZoom = !reason.contains(.programmatic) && MapCameraController.isZoomReason(reason)
+    isZoomMoveActive = isZoom
+    capture.regionWillChange(
+      reason: reason,
+      isZoom: isZoom,
+      attachedWaypointID: viewModel.calloutViewModel.targetWaypointID
+    )
+
     if !reason.contains(.programmatic) {
-      isMagneticRecentering = false
-      let isZoom = MapCameraController.isZoomReason(reason)
-      let isUserPan = reason.contains(.gesturePan) && !isZoom
-      isZoomMoveActive = isZoom
-      isUserPanMoveActive = isUserPan
-      panStartWaypointID = isUserPan ? viewModel.calloutViewModel.targetWaypointID : nil
       snapFeedbackGenerator.prepare()
 
       let calloutVM = viewModel.calloutViewModel
@@ -408,10 +388,6 @@ final class CalloutAimingController {
           )
         }
       }
-    } else {
-      isZoomMoveActive = false
-      isUserPanMoveActive = false
-      panStartWaypointID = nil
     }
   }
 
@@ -444,7 +420,7 @@ final class CalloutAimingController {
       let now = CACurrentMediaTime()
       if let lockedID = calloutVM.targetWaypointID, let lockedCoord = calloutVM.targetCoordinate {
         let wpPoint = mapView.convert(lockedCoord, toPointTo: mapView)
-        if let retained = Self.evaluateLockedWaypointRetention(
+        if let retained = WaypointMagneticSnap.evaluateRetention(
           reticlePoint: reticlePoint,
           waypointScreenPoint: wpPoint,
           waypointID: lockedID,
@@ -489,24 +465,19 @@ final class CalloutAimingController {
         // Stop pan deceleration inertia once the finger is off screen so the reticle catches
         // a waypoint instead of coasting past it, while never blocking an active finger drag
         // or a short flick meant to leave the waypoint already targeted when the pan began.
-        if isUserPanMoveActive &&
-           !hasActiveMapTouchGesture(in: mapView, excluding: excludedGestureRecognizer) &&
-           snap.waypointID != panStartWaypointID {
-          let offsetDistance = hypot(snap.visualOffset.width, snap.visualOffset.height)
-          if offsetDistance > 1.0 {
-            performMagneticRecenter {
-              cameraController.centerCoordinate(
-                snap.coordinate,
-                atScreenPoint: reticlePoint,
-                in: mapView,
-                resetContentInset: false,
-                animated: true
-              )
-            }
+        if capture.shouldCaptureInertia(on: snap, in: mapView, excludingGestureRecognizer: excludedGestureRecognizer) {
+          capture.performRecenter {
+            cameraController.centerCoordinate(
+              snap.coordinate,
+              atScreenPoint: reticlePoint,
+              in: mapView,
+              resetContentInset: false,
+              animated: true
+            )
           }
         }
       } else if previousWaypointID != nil {
-        panStartWaypointID = nil
+        capture.forgetPanStartWaypoint()
         lastTargetUpdateTime = now
         let targetCoord = mapView.convert(reticlePoint, toCoordinateFrom: mapView)
         calloutVM.updateTarget(coordinate: targetCoord, waypointID: nil, visualOffset: .zero)
@@ -527,8 +498,7 @@ final class CalloutAimingController {
   ) {
     let wasZoomMove = isZoomMoveActive || MapCameraController.isZoomReason(reason)
     isZoomMoveActive = false
-    isUserPanMoveActive = false
-    panStartWaypointID = nil
+    capture.regionDidChange()
 
     let calloutVM = viewModel.calloutViewModel
     guard shouldProcessRegionDidChange(
@@ -569,7 +539,7 @@ final class CalloutAimingController {
       if wasZoomMove {
         if let lockedID = calloutVM.targetWaypointID, let lockedCoord = calloutVM.targetCoordinate {
           let wpPoint = mapView.convert(lockedCoord, toPointTo: mapView)
-          snap = Self.evaluateLockedWaypointRetention(
+          snap = WaypointMagneticSnap.evaluateRetention(
             reticlePoint: reticlePoint,
             waypointScreenPoint: wpPoint,
             waypointID: lockedID,
@@ -590,9 +560,7 @@ final class CalloutAimingController {
       }
 
       if let snap {
-        let offsetDistance = hypot(snap.visualOffset.width, snap.visualOffset.height)
-        if offsetDistance > 1.0 && !isMagneticRecentering {
-          isMagneticRecentering = true
+        if capture.shouldRecenterAtRest(on: snap) {
           calloutVM.updateTarget(
             coordinate: snap.coordinate,
             waypointID: snap.waypointID,
@@ -606,7 +574,6 @@ final class CalloutAimingController {
             animated: true
           )
         } else {
-          isMagneticRecentering = false
           calloutVM.updateTarget(
             coordinate: snap.coordinate,
             waypointID: snap.waypointID,
@@ -614,7 +581,7 @@ final class CalloutAimingController {
           )
         }
       } else {
-        isMagneticRecentering = false
+        capture.reset()
         let aimingCoord = mapView.convert(reticlePoint, toCoordinateFrom: mapView)
         calloutVM.updateTarget(coordinate: aimingCoord, waypointID: nil, visualOffset: .zero)
       }
@@ -623,14 +590,8 @@ final class CalloutAimingController {
 
   // MARK: - Private Helpers
 
-  private func magneticAttachRadius(for theme: MarineTheme) -> CGFloat {
-    theme.isGloveMode
-      ? AppConstants.Map.waypointMagneticSnapGloveRadius
-      : AppConstants.Map.waypointMagneticSnapRadius
-  }
-
   private func magneticDetachRadius(for theme: MarineTheme) -> CGFloat {
-    magneticAttachRadius(for: theme) + AppConstants.Map.waypointMagneticDetachHysteresis
+    WaypointMagneticSnap.detachRadius(isGloveMode: theme.isGloveMode)
   }
 
   private func evaluateSnap(
@@ -644,19 +605,7 @@ final class CalloutAimingController {
       reticlePoint: point,
       candidates: snapCandidatesProvider(mapView),
       currentlySnappedID: currentlySnappedID,
-      attachRadius: magneticAttachRadius(for: theme),
-      detachHysteresis: AppConstants.Map.waypointMagneticDetachHysteresis
+      isGloveMode: theme.isGloveMode
     )
-  }
-
-  private func hasActiveMapTouchGesture(
-    in mapView: MLNMapView,
-    excluding excludedGestureRecognizer: UIGestureRecognizer?
-  ) -> Bool {
-    guard let recognizers = mapView.gestureRecognizers else { return false }
-    return recognizers.contains { recognizer in
-      guard recognizer !== excludedGestureRecognizer else { return false }
-      return recognizer.state == .began || recognizer.state == .changed
-    }
   }
 }

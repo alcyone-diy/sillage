@@ -27,7 +27,7 @@ public struct AnchorAdjustHUD: View {
         anchorViewModel.cancelAdjustAnchor()
         panelManagerViewModel?.openAnchorAlarmPanel()
       },
-      onConfirm: { newCoordinate in
+      onConfirm: { newCoordinate, _ in
         Logger.anchor.info("User confirmed new anchor coordinate at (\(newCoordinate.latitude, privacy: .public), \(newCoordinate.longitude, privacy: .public))")
         anchorViewModel.confirmAdjustAnchor(to: newCoordinate)
         panelManagerViewModel?.openAnchorAlarmPanel()

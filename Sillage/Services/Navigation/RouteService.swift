@@ -214,9 +214,14 @@ public final class RouteService {
   /// - Throws: `RouteError.notFound`, `RouteError.invalidPointIndex` for an out-of-range index,
   ///   `RouteError.invalidCoordinate` for an invalid position, or any validation / I/O error of `replacePoints`.
   public func insertPoint(at coordinate: CLLocationCoordinate2D, index: Int, inRoute routeID: String) async throws {
+    try await insertPoint(RoutePoint(coordinate: coordinate), index: index, inRoute: routeID)
+  }
+
+  /// Inserts a prepared point, e.g. one linked to the waypoint the crosshair was attached to.
+  public func insertPoint(_ point: RoutePoint, index: Int, inRoute routeID: String) async throws {
     guard let current = route(id: routeID) else { throw RouteError.notFound }
-    guard CLLocationCoordinate2DIsValid(coordinate) else { throw RouteError.invalidCoordinate }
-    guard let edited = RoutePointEditing.inserting(RoutePoint(coordinate: coordinate), at: index, into: current.points) else {
+    guard CLLocationCoordinate2DIsValid(point.coordinate) else { throw RouteError.invalidCoordinate }
+    guard let edited = RoutePointEditing.inserting(point, at: index, into: current.points) else {
       throw RouteError.invalidPointIndex
     }
     try await replacePoints(routeID: routeID, with: edited)

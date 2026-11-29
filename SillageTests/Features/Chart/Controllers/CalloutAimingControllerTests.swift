@@ -133,11 +133,11 @@ struct CalloutAimingControllerTests {
 
   // MARK: - Zoom Retention & Candidate Filtering
 
-  @Test("evaluateLockedWaypointRetention retains locked waypoint within detach radius and drops beyond")
+  @Test("evaluateRetention retains locked waypoint within detach radius and drops beyond")
   func lockedWaypointRetentionDuringZoom() {
     let reticle = CGPoint(x: 200, y: 320)
 
-    let retained = CalloutAimingController.evaluateLockedWaypointRetention(
+    let retained = WaypointMagneticSnap.evaluateRetention(
       reticlePoint: reticle,
       waypointScreenPoint: CGPoint(x: 215, y: 320), // 15pt <= 22pt detach radius
       waypointID: "wp-1",
@@ -147,7 +147,7 @@ struct CalloutAimingControllerTests {
     #expect(retained?.waypointID == "wp-1")
     #expect(retained?.visualOffset == CGSize(width: 15, height: 0))
 
-    let detached = CalloutAimingController.evaluateLockedWaypointRetention(
+    let detached = WaypointMagneticSnap.evaluateRetention(
       reticlePoint: reticle,
       waypointScreenPoint: CGPoint(x: 225, y: 320), // 25pt > 22pt detach radius
       waypointID: "wp-1",

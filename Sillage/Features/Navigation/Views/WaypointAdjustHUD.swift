@@ -25,9 +25,10 @@ public struct WaypointAdjustHUD: View {
         Logger.navigation.info("User canceled waypoint position adjustment")
         chartViewModel.cancelWaypointPositionAdjustment()
       },
-      onConfirm: { newCoordinate in
-        Logger.navigation.info("User confirmed waypoint position adjustment to (\(newCoordinate.latitude, privacy: .public), \(newCoordinate.longitude, privacy: .public))")
-        chartViewModel.confirmWaypointPositionAdjustment(to: newCoordinate)
+      onConfirm: { coordinate, waypoint in
+        Logger.navigation.info("User confirmed position (\(coordinate.latitude, privacy: .public), \(coordinate.longitude, privacy: .public)), waypoint attached: \(waypoint != nil, privacy: .public)")
+        // The session decides what the attached waypoint means (a route point links to it, a plain position ignores it).
+        chartViewModel.confirmWaypointPositionAdjustment(to: coordinate, snappedTo: waypoint)
       }
     )
   }

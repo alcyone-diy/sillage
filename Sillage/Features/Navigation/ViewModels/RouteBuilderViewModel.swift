@@ -113,24 +113,17 @@ public final class RouteBuilderViewModel {
 
   // MARK: - Editing
 
-  /// Appends a point at `coordinate`. If a visible waypoint lies within `snapRadius`, the point is linked to it and
-  /// positioned exactly on it.
+  /// Appends a point at `coordinate`, or — when the crosshair is attached to a waypoint — a point linked to and
+  /// positioned exactly on that waypoint.
   @discardableResult
   public func addPoint(
     at coordinate: CLLocationCoordinate2D,
-    snappingTo waypoints: [Waypoint],
-    snapRadius: Measurement<UnitLength>?
+    linkedTo waypoint: Waypoint? = nil
   ) -> AddPointOutcome {
     guard isActive, !isSaving else { return .sessionNotReady }
     guard CLLocationCoordinate2DIsValid(coordinate) else { return .invalidCoordinate }
 
-    let newPoint: RoutePoint
-    if let snapRadius,
-       let waypoint = Self.nearestWaypoint(to: coordinate, in: waypoints, within: snapRadius) {
-      newPoint = RoutePoint(linkedTo: waypoint)
-    } else {
-      newPoint = RoutePoint(coordinate: coordinate)
-    }
+    let newPoint = waypoint.map { RoutePoint(linkedTo: $0) } ?? RoutePoint(coordinate: coordinate)
 
     if let last = points.last, last.isSameLocation(as: newPoint) {
       return .duplicateOfLastPoint
@@ -142,36 +135,5 @@ public final class RouteBuilderViewModel {
   public func undoLastPoint() {
     guard canUndo else { return }
     points.removeLast()
-  }
-
-  // MARK: - Snapping
-
-  /// On-screen snap radius converted to ground distance (same radii as the other chart tools).
-  /// `nil` while the map scale is unknown, so no snapping ever happens on an unknown scale.
-  public static func snapRadius(
-    mapScale: Measurement<UnitLength>?,
-    isGloveMode: Bool
-  ) -> Measurement<UnitLength>? {
-    let radiusInPoints = isGloveMode
-      ? AppConstants.Map.waypointMagneticSnapGloveRadius
-      : AppConstants.Map.waypointMagneticSnapRadius
-    return mapScale.map { $0 * Double(radiusInPoints) }
-  }
-
-  /// Closest visible waypoint within `radius` of `coordinate`, or `nil`. Hidden waypoints are not drawn, so they never snap.
-  public static func nearestWaypoint(
-    to coordinate: CLLocationCoordinate2D,
-    in waypoints: [Waypoint],
-    within radius: Measurement<UnitLength>
-  ) -> Waypoint? {
-    var best: (waypoint: Waypoint, distance: Measurement<UnitLength>)?
-    for waypoint in waypoints where waypoint.isVisible {
-      guard let distance = coordinate.geodesicDistance(to: waypoint.coordinate), distance <= radius else {
-        continue
-      }
-      if let current = best, current.distance <= distance { continue }
-      best = (waypoint, distance)
-    }
-    return best?.waypoint
   }
 }

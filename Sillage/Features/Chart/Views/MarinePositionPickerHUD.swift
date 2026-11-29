@@ -16,7 +16,9 @@ import CoreLocation
 public struct MarinePositionPickerHUD: View {
   let title: LocalizedStringKey
   let onCancel: @MainActor () -> Void
-  let onConfirm: @MainActor (CLLocationCoordinate2D) -> Void
+  /// The position to use and the waypoint the crosshair is attached to, if any (always `nil` outside a route point
+  /// placement: other sessions never snap). When attached, the position is the waypoint's own, exactly.
+  let onConfirm: @MainActor (CLLocationCoordinate2D, Waypoint?) -> Void
 
   @Environment(ChartViewModel.self) private var chartViewModel
   @Environment(PanelManagerViewModel.self) private var panelManagerViewModel: PanelManagerViewModel?
@@ -26,7 +28,7 @@ public struct MarinePositionPickerHUD: View {
   public init(
     title: LocalizedStringKey,
     onCancel: @MainActor @escaping () -> Void,
-    onConfirm: @MainActor @escaping (CLLocationCoordinate2D) -> Void
+    onConfirm: @MainActor @escaping (CLLocationCoordinate2D, Waypoint?) -> Void
   ) {
     self.title = title
     self.onCancel = onCancel
@@ -50,7 +52,8 @@ public struct MarinePositionPickerHUD: View {
           title: title,
           onCancel: onCancel,
           onConfirm: {
-            onConfirm(chartViewModel.centerCoordinate)
+            let waypoint = chartViewModel.magneticAimWaypoint
+            onConfirm(waypoint?.coordinate ?? chartViewModel.centerCoordinate, waypoint)
           },
           onHeightChange: { height in
             panelManagerViewModel?.actionConfirmationCardHeight = height
@@ -73,7 +76,7 @@ fileprivate struct LineOfSightSubView: View {
   var body: some View {
     MarineLineOfSightHUDView(
       vesselCoordinate: chartViewModel.currentCoordinate,
-      targetCoordinate: chartViewModel.centerCoordinate
+      targetCoordinate: chartViewModel.magneticAimWaypoint?.coordinate ?? chartViewModel.centerCoordinate
     )
   }
 }

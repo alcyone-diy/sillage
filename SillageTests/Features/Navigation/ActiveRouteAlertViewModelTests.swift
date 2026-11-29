@@ -24,7 +24,9 @@ struct ActiveRouteAlertViewModelTests {
     func routeCompleted() { routeCompletedCount += 1 }
   }
 
-  private func waitUntil(timeout: Duration = .seconds(2), _ condition: @MainActor () -> Bool) async throws {
+  // Generous: the suites run in parallel and the main actor can be busy for seconds under full-suite load.
+  // A passing wait returns immediately, so the long bound costs nothing.
+  private func waitUntil(timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async throws {
     let deadline = ContinuousClock.now + timeout
     while !condition() {
       guard ContinuousClock.now < deadline else {

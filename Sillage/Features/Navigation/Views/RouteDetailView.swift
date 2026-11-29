@@ -303,16 +303,18 @@ struct RouteDetailView: View {
     if !route.isVisible {
       viewModel.setVisibility(true)
     }
-    chartViewModel.startWaypointPositionAdjustment(
+    chartViewModel.startRoutePointPlacement(
       initialCoordinate: viewModel.insertionStartCoordinate(at: index),
       title: "Drag map to place the new route point",
       onCancel: { [weak panelManager] in
         panelManager?.resumePanel()
       },
-      onConfirm: { [weak panelManager] coordinate in
+      onConfirm: { [weak panelManager] coordinate, waypoint in
+        // A point placed on a waypoint is linked to it (it then follows the waypoint), like in route creation.
+        let point = waypoint.map { RoutePoint(linkedTo: $0) } ?? RoutePoint(coordinate: coordinate)
         Task {
           do {
-            try await routeService.insertPoint(at: coordinate, index: index, inRoute: routeID)
+            try await routeService.insertPoint(point, index: index, inRoute: routeID)
           } catch {
             // Not shown through the ViewModel (gone on iPhone): the service keeps it until the screen is back.
             routeService.publishEditError(error)

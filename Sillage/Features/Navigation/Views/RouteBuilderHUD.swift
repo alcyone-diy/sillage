@@ -15,9 +15,8 @@ import CoreLocation
 /// and a bottom card with large `Undo` / `Add Point` controls (Glove Mode friendly).
 public struct RouteBuilderHUD: View {
   @Environment(ChartViewModel.self) private var chartViewModel
-  @Environment(WaypointService.self) private var waypointService
-  @Environment(PanelManagerViewModel.self) private var panelManagerViewModel: PanelManagerViewModel?
   @Environment(\.marineTheme) private var marineTheme
+  @Environment(PanelManagerViewModel.self) private var panelManagerViewModel: PanelManagerViewModel?
   @Environment(\.physicalSafeArea) private var physicalSafeArea
 
   @State private var showDiscardConfirmation = false
@@ -53,7 +52,6 @@ public struct RouteBuilderHUD: View {
             RouteBuilderCardHeader(
               builder: builder,
               chartViewModel: chartViewModel,
-              waypointService: waypointService,
               showsDuplicateWarning: isDuplicateWarningVisible,
               onAddPoint: { addPoint(to: builder) }
             )
@@ -106,16 +104,9 @@ public struct RouteBuilderHUD: View {
     }
   }
 
-  /// Reads the crosshair position and map scale here (an action, not `body`) so the HUD never observes them.
+  /// Reads the crosshair position here (an action, not `body`) so the HUD never observes it.
   private func addPoint(to builder: RouteBuilderViewModel) {
-    let outcome = builder.addPoint(
-      at: chartViewModel.centerCoordinate,
-      snappingTo: waypointService.currentWaypoints,
-      snapRadius: RouteBuilderViewModel.snapRadius(
-        mapScale: chartViewModel.mapScale,
-        isGloveMode: marineTheme.isGloveMode
-      )
-    )
+    let outcome = builder.addPoint(at: chartViewModel.centerCoordinate, linkedTo: chartViewModel.magneticAimWaypoint)
     switch outcome {
     case .added:
       isDuplicateWarningVisible = false
@@ -132,7 +123,6 @@ public struct RouteBuilderHUD: View {
 private struct RouteBuilderCardHeader: View {
   let builder: RouteBuilderViewModel
   let chartViewModel: ChartViewModel
-  let waypointService: WaypointService
   let showsDuplicateWarning: Bool
   let onAddPoint: () -> Void
 
@@ -141,7 +131,6 @@ private struct RouteBuilderCardHeader: View {
       RouteBuilderStatusLine(
         builder: builder,
         chartViewModel: chartViewModel,
-        waypointService: waypointService,
         showsDuplicateWarning: showsDuplicateWarning
       )
 
@@ -166,12 +155,11 @@ private struct RouteBuilderCardHeader: View {
 
 // MARK: - Status Line
 
-/// Isolated sub-view: it alone reads the crosshair position and map scale (≈10 Hz while panning),
-/// so the card, its buttons and the alerts are not re-evaluated on every camera update.
+/// Isolated sub-view: it alone observes the magnetic attachment, so the card, its buttons and the alerts are not
+/// re-evaluated while the map moves.
 private struct RouteBuilderStatusLine: View {
   let builder: RouteBuilderViewModel
   let chartViewModel: ChartViewModel
-  let waypointService: WaypointService
   let showsDuplicateWarning: Bool
 
   @Environment(\.marineTheme) private var marineTheme
@@ -182,7 +170,7 @@ private struct RouteBuilderStatusLine: View {
       if showsDuplicateWarning {
         Text("Same position as the previous point")
           .foregroundStyle(marineTheme.colors.warning)
-      } else if let snapTarget {
+      } else if let snapTarget = chartViewModel.magneticAimWaypoint {
         Text("Next point snaps to \(snapTarget.name)")
           .foregroundStyle(marineTheme.colors.accent)
       } else if builder.points.isEmpty {
@@ -199,20 +187,6 @@ private struct RouteBuilderStatusLine: View {
     .marineFont(.subheadline)
     .multilineTextAlignment(.center)
   }
-
-  private var snapTarget: Waypoint? {
-    guard let radius = RouteBuilderViewModel.snapRadius(
-      mapScale: chartViewModel.mapScale,
-      isGloveMode: marineTheme.isGloveMode
-    ) else {
-      return nil
-    }
-    return RouteBuilderViewModel.nearestWaypoint(
-      to: chartViewModel.centerCoordinate,
-      in: waypointService.currentWaypoints,
-      within: radius
-    )
-  }
 }
 
 // MARK: - Sightline
@@ -224,9 +198,10 @@ private struct RouteBuilderSightlineView: View {
 
   var body: some View {
     // Distance/bearing from the last placed point is the next leg; before any point exists, from the vessel.
+    // While attached, the target is the waypoint itself: that is where the point will be placed.
     MarineLineOfSightHUDView(
       vesselCoordinate: builder.points.last?.coordinate ?? chartViewModel.currentCoordinate,
-      targetCoordinate: chartViewModel.centerCoordinate
+      targetCoordinate: chartViewModel.magneticAimWaypoint?.coordinate ?? chartViewModel.centerCoordinate
     )
   }
 }

@@ -179,6 +179,8 @@ struct MapLibreView: UIViewRepresentable {
       )
     }
 
+    coordinator.syncMagneticPlacementSession(in: uiView)
+
     coordinator.cameraController.syncOfflineSelectionRotationLock(
       isSelectionModeActive: offlineSelectionViewModel.isSelectionModeActive,
       in: uiView
@@ -250,6 +252,7 @@ struct MapLibreView: UIViewRepresentable {
     let cameraController = MapCameraController()
     let offlineSelectionController: OfflineSelectionInteractionController
     let measureController = MeasureMapInteractionController()
+    let magneticPlacementController: MagneticPlacementController
     let calloutController: CalloutAimingController
 
     private var networkObservationTask: TaskCancellable?
@@ -269,6 +272,7 @@ struct MapLibreView: UIViewRepresentable {
         styleSynchronizer: styleSynchronizer,
         cameraController: cameraController
       )
+      self.magneticPlacementController = MagneticPlacementController(cameraController: cameraController)
       super.init()
     }
 
@@ -313,15 +317,31 @@ struct MapLibreView: UIViewRepresentable {
       cameraController.startCameraStreamSubscription(for: mapView, viewModel: parent.viewModel)
     }
 
-    private func waypointSnapCandidates(in mapView: MLNMapView) -> [WaypointSnapCandidate] {
+    /// - Parameter includeGoToTarget: `false` for placing route points: the target of a route being sailed is also a
+    ///   candidate here, but it is not a waypoint, so it must never attract a placement crosshair (every other candidate
+    ///   is a saved, visible waypoint).
+    private func waypointSnapCandidates(in mapView: MLNMapView, includeGoToTarget: Bool = true) -> [WaypointSnapCandidate] {
       let visibleBounds = mapView.visibleCoordinateBounds
       return WaypointMagneticSnap.makeCandidates(
         visibleWaypoints: parent.viewModel.visibleWaypointVisualStates,
-        goToWaypoint: parent.viewModel.goToWaypointVisualState,
+        goToWaypoint: includeGoToTarget ? parent.viewModel.goToWaypointVisualState : nil,
         draftWaypointID: parent.viewModel.draftWaypointID,
         southWest: visibleBounds.sw,
         northEast: visibleBounds.ne,
         project: { mapView.convert($0, toPointTo: mapView) }
+      )
+    }
+
+    /// Reads `isMagneticPlacementActive` through `updateUIView`, so SwiftUI calls it again when a placement session
+    /// starts or ends.
+    func syncMagneticPlacementSession(in mapView: MLNMapView) {
+      magneticPlacementController.syncSession(
+        in: mapView,
+        viewModel: parent.viewModel,
+        theme: parent.marineTheme,
+        snapCandidatesProvider: { @MainActor [weak self] map in
+          self?.waypointSnapCandidates(in: map, includeGoToTarget: false) ?? []
+        }
       )
     }
 
@@ -567,6 +587,7 @@ struct MapLibreView: UIViewRepresentable {
           self?.waypointSnapCandidates(in: map) ?? []
         }
       )
+      magneticPlacementController.regionWillChange(in: mapView, reason: reason, viewModel: parent.viewModel)
       cameraController.regionWillChange(in: mapView, reason: reason, viewModel: parent.viewModel)
     }
 
@@ -585,6 +606,14 @@ struct MapLibreView: UIViewRepresentable {
           self?.waypointSnapCandidates(in: map) ?? []
         }
       )
+      magneticPlacementController.regionIsChanging(
+        in: mapView,
+        viewModel: parent.viewModel,
+        theme: parent.marineTheme,
+        snapCandidatesProvider: { [weak self] map in
+          self?.waypointSnapCandidates(in: map, includeGoToTarget: false) ?? []
+        }
+      )
     }
 
     func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
@@ -598,6 +627,14 @@ struct MapLibreView: UIViewRepresentable {
         }
       )
       cameraController.regionDidChange(in: mapView, reason: reason, viewModel: parent.viewModel)
+      magneticPlacementController.regionDidChange(
+        in: mapView,
+        viewModel: parent.viewModel,
+        theme: parent.marineTheme,
+        snapCandidatesProvider: { [weak self] map in
+          self?.waypointSnapCandidates(in: map, includeGoToTarget: false) ?? []
+        }
+      )
     }
 
     func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {

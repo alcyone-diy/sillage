@@ -23,6 +23,13 @@ struct WaypointSnapResult: Equatable, Sendable {
   let waypointID: String
   let coordinate: CLLocationCoordinate2D
   let visualOffset: CGSize
+
+  /// Below this distance (in points) the waypoint is considered to be under the reticle already.
+  static let alignmentTolerance: CGFloat = 1.0
+
+  var isAligned: Bool {
+    hypot(visualOffset.width, visualOffset.height) < Self.alignmentTolerance
+  }
 }
 
 /// Pure screen-space evaluator and candidate builder for light magnetic reticle snapping to visible waypoints.
@@ -93,6 +100,83 @@ enum WaypointMagneticSnap {
     }
 
     return candidates
+  }
+
+  /// Screen radius (in points) within which a waypoint attaches: the single source for every aiming reticle.
+  static func attachRadius(isGloveMode: Bool) -> CGFloat {
+    isGloveMode
+      ? AppConstants.Map.waypointMagneticSnapGloveRadius
+      : AppConstants.Map.waypointMagneticSnapRadius
+  }
+
+  /// Radius beyond which an attached waypoint is released.
+  static func detachRadius(isGloveMode: Bool) -> CGFloat {
+    attachRadius(isGloveMode: isGloveMode) + AppConstants.Map.waypointMagneticDetachHysteresis
+  }
+
+  /// `evaluate` with the app-wide radii and hysteresis, so no caller restates them.
+  static func evaluate(
+    reticlePoint: CGPoint,
+    candidates: [WaypointSnapCandidate],
+    currentlySnappedID: String?,
+    isGloveMode: Bool
+  ) -> WaypointSnapResult? {
+    evaluate(
+      reticlePoint: reticlePoint,
+      candidates: candidates,
+      currentlySnappedID: currentlySnappedID,
+      attachRadius: attachRadius(isGloveMode: isGloveMode),
+      detachHysteresis: AppConstants.Map.waypointMagneticDetachHysteresis
+    )
+  }
+
+  /// Whether an already attached waypoint stays attached while it remains within `detachRadius`, without ever acquiring a
+  /// neighboring one. Used while the map moves in a way that must not change what is attached (a zoom).
+  nonisolated static func evaluateRetention(
+    reticlePoint: CGPoint,
+    waypointScreenPoint: CGPoint,
+    waypointID: String,
+    coordinate: CLLocationCoordinate2D,
+    detachRadius: CGFloat
+  ) -> WaypointSnapResult? {
+    let offset = CGSize(
+      width: waypointScreenPoint.x - reticlePoint.x,
+      height: waypointScreenPoint.y - reticlePoint.y
+    )
+    guard hypot(offset.width, offset.height) <= detachRadius else { return nil }
+    return WaypointSnapResult(waypointID: waypointID, coordinate: coordinate, visualOffset: offset)
+  }
+
+  /// What a crosshair may report when the map moves by itself or by a zoom, or when a session starts: it must never
+  /// *pull* the map nor attach something new from a distance. It keeps the waypoint it is already attached to (within
+  /// the detach radius), and attaches one only if it is already exactly on it.
+  ///
+  /// Why: a session that opens on a computed position (the middle of a short leg) must not be snapped onto a nearby
+  /// endpoint before the user has touched the map, and a zoom must not make the map jump.
+  static func evaluateHolding(
+    reticlePoint: CGPoint,
+    candidates: [WaypointSnapCandidate],
+    attachedID: String?,
+    isGloveMode: Bool
+  ) -> WaypointSnapResult? {
+    if let attachedID,
+       let attached = candidates.first(where: { $0.id == attachedID }),
+       let held = evaluateRetention(
+        reticlePoint: reticlePoint,
+        waypointScreenPoint: attached.screenPoint,
+        waypointID: attached.id,
+        coordinate: attached.coordinate,
+        detachRadius: detachRadius(isGloveMode: isGloveMode)
+       ) {
+      return held
+    }
+    return evaluate(
+      reticlePoint: reticlePoint,
+      candidates: candidates,
+      currentlySnappedID: nil,
+      attachRadius: WaypointSnapResult.alignmentTolerance,
+      detachHysteresis: 0
+    )
   }
 
   /// Evaluates whether the reticle at `reticlePoint` should magnetically attach to or stay locked on a waypoint.

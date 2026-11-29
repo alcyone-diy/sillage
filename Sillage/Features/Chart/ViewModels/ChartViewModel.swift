@@ -113,6 +113,30 @@ final class ChartViewModel {
     }
   }
 
+  // MARK: - Magnetic Placement
+
+  /// Waypoint the screen-centered crosshair is attached to while a route point is being placed. Set by the map layer
+  /// (`MagneticPlacementController`) from the same snap engine as the callout and the measure tool.
+  var magneticAimWaypointID: String?
+
+  /// Whether a crosshair that places route points is on screen: route creation, or a point insertion.
+  var isMagneticPlacementActive: Bool {
+    routeBuilderViewModel.isActive || waypointAdjustmentSession?.snapsToWaypoints == true
+  }
+
+  /// The attached waypoint as a domain entity. Always `nil` outside a placement session, whatever the identifier still
+  /// holds: a position adjustment (a waypoint being moved, the anchor) must never see a leftover attachment.
+  var magneticAimWaypoint: Waypoint? {
+    guard isMagneticPlacementActive, let magneticAimWaypointID else { return nil }
+    return waypoint(id: magneticAimWaypointID)
+  }
+
+  /// A saved waypoint by id. Snap candidates also include the target of the route being sailed, which is not a waypoint
+  /// and must never be a placement target.
+  func waypoint(id: String) -> Waypoint? {
+    waypointService.currentWaypoints.first { $0.id == id }
+  }
+
   // MARK: - Map Scale
 
   var mapScale: Measurement<UnitLength>? = nil
@@ -140,21 +164,35 @@ final class ChartViewModel {
   /// Generic on-chart position picking session (crosshair + confirmation card). It started with waypoint position
   /// adjustment and is also used to place a route point, hence the configurable `title`.
   public struct WaypointPositionAdjustmentSession {
+    /// What happens when the crosshair is confirmed. The case also says what the crosshair does while aiming.
+    public enum Confirmation {
+      /// A plain position (a waypoint being moved, the anchor): the crosshair never snaps to other waypoints.
+      case position(@MainActor (CLLocationCoordinate2D) -> Void)
+      /// A route point: the crosshair is pulled onto nearby waypoints, and the waypoint it is attached to (if any) is
+      /// handed over with the exact position, so the point can be linked to it.
+      case routePoint(@MainActor (CLLocationCoordinate2D, Waypoint?) -> Void)
+    }
+
     public let initialCoordinate: CLLocationCoordinate2D?
     public let title: LocalizedStringKey
     public let onCancel: @MainActor () -> Void
-    public let onConfirm: @MainActor (CLLocationCoordinate2D) -> Void
+    public let confirmation: Confirmation
+
+    public var snapsToWaypoints: Bool {
+      if case .routePoint = confirmation { return true }
+      return false
+    }
 
     public init(
       initialCoordinate: CLLocationCoordinate2D?,
       title: LocalizedStringKey = "Drag map to adjust waypoint position",
       onCancel: @MainActor @escaping () -> Void,
-      onConfirm: @MainActor @escaping (CLLocationCoordinate2D) -> Void
+      confirmation: Confirmation
     ) {
       self.initialCoordinate = initialCoordinate
       self.title = title
       self.onCancel = onCancel
-      self.onConfirm = onConfirm
+      self.confirmation = confirmation
     }
   }
 
@@ -1110,24 +1148,53 @@ final class ChartViewModel {
   ) {
     let targetCoordinate = initialCoordinate ?? centerCoordinate
     centerCamera(on: targetCoordinate)
+    magneticAimWaypointID = nil
     self.waypointAdjustmentSession = WaypointPositionAdjustmentSession(
       initialCoordinate: targetCoordinate,
       title: title,
       onCancel: onCancel,
-      onConfirm: onConfirm
+      confirmation: .position(onConfirm)
+    )
+  }
+
+  /// Starts an on-map session to place a route point. Unlike a plain position adjustment, the crosshair is pulled onto
+  /// nearby waypoints so a point can land exactly on one (and be linked to it).
+  public func startRoutePointPlacement(
+    initialCoordinate: CLLocationCoordinate2D?,
+    title: LocalizedStringKey,
+    onCancel: @MainActor @escaping () -> Void,
+    onConfirm: @MainActor @escaping (CLLocationCoordinate2D, Waypoint?) -> Void
+  ) {
+    let targetCoordinate = initialCoordinate ?? centerCoordinate
+    centerCamera(on: targetCoordinate)
+    magneticAimWaypointID = nil
+    self.waypointAdjustmentSession = WaypointPositionAdjustmentSession(
+      initialCoordinate: targetCoordinate,
+      title: title,
+      onCancel: onCancel,
+      confirmation: .routePoint(onConfirm)
     )
   }
 
   public func cancelWaypointPositionAdjustment() {
     let session = waypointAdjustmentSession
     waypointAdjustmentSession = nil
+    magneticAimWaypointID = nil
     session?.onCancel()
   }
 
-  public func confirmWaypointPositionAdjustment(to coordinate: CLLocationCoordinate2D) {
+  public func confirmWaypointPositionAdjustment(to coordinate: CLLocationCoordinate2D, snappedTo waypoint: Waypoint? = nil) {
     let session = waypointAdjustmentSession
     waypointAdjustmentSession = nil
-    session?.onConfirm(coordinate)
+    magneticAimWaypointID = nil
+    switch session?.confirmation {
+    case .position(let confirm):
+      confirm(coordinate)
+    case .routePoint(let confirm):
+      confirm(coordinate, waypoint)
+    case nil:
+      break
+    }
     refreshWaypoints()
   }
 
@@ -1141,6 +1208,7 @@ final class ChartViewModel {
     onSaved: @MainActor @escaping (Route) -> Void
   ) {
     trackingMode = .free
+    magneticAimWaypointID = nil
     routeBuilderViewModel.start(routeService: routeService, onCancel: onCancel, onSaved: onSaved)
   }
 

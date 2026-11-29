@@ -239,6 +239,23 @@ struct RouteServiceTests {
     #expect(points[0].id == route.points[2].id)
   }
 
+  @Test("Inserting a prepared point keeps its waypoint link and name")
+  func insertLinkedPoint() async throws {
+    let (service, waypoints, _) = try await makeSUT()
+    let route = try await service.createRoute(points: threePoints())
+    let waypoint = Waypoint(id: "wpt-1", name: "Phare", coordinate: CLLocationCoordinate2D(latitude: 46.05, longitude: -1.02))
+    // The link is a foreign key: the waypoint must exist.
+    try await waypoints.saveWaypoint(waypoint)
+
+    try await service.insertPoint(RoutePoint(linkedTo: waypoint), index: 1, inRoute: route.id)
+
+    let points = try #require(service.route(id: route.id)?.points)
+    #expect(points.count == 4)
+    #expect(points[1].waypointID == "wpt-1")
+    #expect(points[1].name == "Phare")
+    #expect(points[1].coordinate == waypoint.coordinate)
+  }
+
   @Test("Inserting at an invalid index (invalidPointIndex) or position (invalidCoordinate), or into an unknown route, is rejected")
   func insertPointRejectsInvalidInput() async throws {
     let (service, _, _) = try await makeSUT()
