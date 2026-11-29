@@ -397,6 +397,9 @@
     "Cannot delete a track while it is actively recording." : {
 
     },
+    "Cannot Delete Active Route" : {
+
+    },
     "Cannot show offline chart: boundary data is missing." : {
 
     },
@@ -1037,6 +1040,9 @@
 
     },
     "Hemisphere" : {
+
+    },
+    "Hide" : {
 
     },
     "Hide from Chart" : {
@@ -1718,6 +1724,9 @@
     "Shout 'Man Overboard!' and appoint a dedicated visual spotter." : {
 
     },
+    "Show" : {
+
+    },
     "Show Details" : {
 
     },
@@ -1844,6 +1853,12 @@
     "Stop Route" : {
 
     },
+    "Stop Route?" : {
+
+    },
+    "Stop the route before deleting it." : {
+
+    },
     "Stop Track Recording" : {
 
     },
@@ -1908,6 +1923,9 @@
 
     },
     "The first leg goes directly from your position to the chosen point." : {
+
+    },
+    "The navigation in progress will end." : {
 
     },
     "The point cannot be placed at that position in the route." : {

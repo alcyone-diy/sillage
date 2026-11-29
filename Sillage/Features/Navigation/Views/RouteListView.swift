@@ -16,9 +16,12 @@ struct RouteListView: View {
   @Environment(RouteService.self) private var routeService
   @Environment(ChartViewModel.self) private var chartViewModel
   @Environment(PanelManagerViewModel.self) private var panelManager
+  @Environment(ActiveRouteService.self) private var activeRouteService
 
   @State private var routeToDelete: Route?
   @State private var activeError: (any Error)?
+  @State private var showStopConfirmation = false
+  @State private var showSailedDeleteAlert = false
 
   var body: some View {
     List {
@@ -31,19 +34,61 @@ struct RouteListView: View {
             .marineListCell()
         } else {
           ForEach(routeService.currentRoutes) { route in
+            // Single source of truth for "being sailed": the service locks the route (no delete, no edit) for as long
+            // as it is the active one.
+            let isSailed = route.id == routeService.lockedRouteID
+
             NavigationLink(value: PanelManagerViewModel.CommandDestination.routeDetail(route.id)) {
               RouteRowView(route: route)
             }
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-              // The route being sailed cannot be deleted: no action rather than one that ends in an error.
-              if route.id != routeService.lockedRouteID {
-                Button(role: .destructive) {
-                  routeToDelete = route
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+              if isSailed {
+                // Stopping a route in progress is confirmed first, so a full swipe cannot drop the navigation.
+                Button {
+                  showStopConfirmation = true
                 } label: {
-                  Label("Delete", systemImage: MarineIcon.delete.rawValue)
+                  Label("Stop Route", systemImage: MarineIcon.stop.rawValue)
                 }
                 .tint(marineTheme.colors.destructive)
+              } else {
+                // Opens the start screen (direction, first point, confirmation) rather than starting right away.
+                Button {
+                  panelManager.commandPath.append(.routeStart(route.id))
+                } label: {
+                  Label("Start Route…", systemImage: MarineIcon.start.rawValue)
+                }
+                .tint(marineTheme.colors.primary)
               }
+
+              // Declared after Start/Stop on purpose: the first button is the one a full swipe triggers, and hiding
+              // a route is secondary (reversible, no confirmation needed).
+              Button {
+                setVisibility(!route.isVisible, for: route)
+              } label: {
+                Label(
+                  route.isVisible ? "Hide" : "Show",
+                  systemImage: (route.isVisible ? MarineIcon.visibilityOff : MarineIcon.visibilityOn).rawValue
+                )
+              }
+              // Hiding the route being sailed would blank the line the boat is steering along.
+              .tint(isSailed ? marineTheme.colors.unavailable(marineTheme.colors.inactive) : marineTheme.colors.inactive)
+              .disabled(isSailed)
+            }
+            // No full swipe on the sailed route: it only explains why deletion is unavailable.
+            .swipeActions(edge: .trailing, allowsFullSwipe: !isSailed) {
+              // Always present so the sailor finds it where expected. On the sailed route it is dimmed and, instead of
+              // being disabled (which still makes the row slide away on tap), it explains why it cannot be used.
+              // No destructive role in that case: it is what makes the row slide away.
+              Button(role: isSailed ? nil : .destructive) {
+                if isSailed {
+                  showSailedDeleteAlert = true
+                } else {
+                  routeToDelete = route
+                }
+              } label: {
+                Label("Delete", systemImage: MarineIcon.delete.rawValue)
+              }
+              .tint(isSailed ? marineTheme.colors.unavailable(marineTheme.colors.destructive) : marineTheme.colors.destructive)
             }
             .marineListCell()
           }
@@ -82,6 +127,19 @@ struct RouteListView: View {
     } message: { _ in
       Text("Are you sure you want to delete this route? This action cannot be undone.")
     }
+    .alert("Cannot Delete Active Route", isPresented: $showSailedDeleteAlert) {
+      Button("OK", role: .cancel) { }
+    } message: {
+      Text("Stop the route before deleting it.")
+    }
+    .alert("Stop Route?", isPresented: $showStopConfirmation) {
+      Button("Stop Route", role: .destructive) {
+        activeRouteService.stopRoute()
+      }
+      Button("Cancel", role: .cancel) { }
+    } message: {
+      Text("The navigation in progress will end.")
+    }
     .alert(
       "Error",
       isPresented: Binding(
@@ -113,6 +171,18 @@ struct RouteListView: View {
       }
     )
     panelManager.suspendPanel()
+  }
+
+  private func setVisibility(_ isVisible: Bool, for route: Route) {
+    let routeService = self.routeService
+    let routeID = route.id
+    Task { [weak routeService] in
+      do {
+        try await routeService?.setRouteVisibility(id: routeID, isVisible: isVisible)
+      } catch {
+        activeError = error
+      }
+    }
   }
 
   private func delete(_ route: Route) {

@@ -66,6 +66,10 @@ struct MarineTheme: Equatable, Hashable, Sendable {
     var primaryFaded: Color { primary.opacity(0.4) }
     var secondaryActionBackground: Color { primary.opacity(0.15) }
     var planningLine: Color { primary.opacity(0.5) }
+
+    /// Tint of an action that exists but is unavailable right now. A disabled swipe button barely changes
+    /// appearance on its own, so the colour itself has to carry the state.
+    func unavailable(_ color: Color) -> Color { color.opacity(0.3) }
   }
   
   static let dayColors = Colors(
