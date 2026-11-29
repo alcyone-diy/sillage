@@ -10,28 +10,55 @@
 
 import SwiftUI
 
-/// "Start Route" entry for an idle route, or the live controls (next / previous / direct to / reverse / stop) when this
-/// route is the one being sailed. Reads the navigation state straight from `ActiveRouteService` (no middleman ViewModel).
+/// Primary action of the route screen, pinned in the bottom bar like "Go To" on a waypoint: "Start Route" for an idle
+/// route, "Stop Route" when this route is the one being sailed.
+@MainActor
+struct RouteNavigationPrimaryAction: View {
+  let route: Route
+
+  @Environment(ActiveRouteService.self) private var activeRouteService
+
+  var body: some View {
+    if let resolved = activeRouteService.resolved, resolved.route.id == route.id {
+      Button {
+        activeRouteService.stopRoute()
+      } label: {
+        HStack {
+          Image(marineIcon: .stop)
+          Text("Stop Route")
+        }
+      }
+      .buttonStyle(MarineButtonStyle(.cancel))
+    } else {
+      NavigationLink(value: PanelManagerViewModel.CommandDestination.routeStart(route.id)) {
+        HStack {
+          Image(marineIcon: .start)
+          // The ellipsis tells the sailor this opens the start screen (direction, first point, confirmation)
+          // rather than starting the navigation right away.
+          Text("Start Route…")
+        }
+      }
+      .buttonStyle(MarineButtonStyle(.primary))
+    }
+  }
+}
+
+/// Live controls (next / previous / direct to / reverse) shown only while this route is the one being sailed; the
+/// start/stop action itself lives in `RouteNavigationPrimaryAction`.
+/// Reads the navigation state straight from `ActiveRouteService` (no middleman ViewModel).
 @MainActor
 struct RouteNavigationSection: View {
   let route: Route
 
-  @Environment(\.marineTheme) private var marineTheme
   @Environment(ActiveRouteService.self) private var activeRouteService
 
   var body: some View {
-    Section {
-      if let resolved = activeRouteService.resolved, resolved.route.id == route.id {
+    if let resolved = activeRouteService.resolved, resolved.route.id == route.id {
+      Section {
         activeControls(for: resolved)
-      } else {
-        NavigationLink(value: PanelManagerViewModel.CommandDestination.routeStart(route.id)) {
-          Label("Start Route", systemImage: MarineIcon.start.rawValue)
-            .marineFont(.body)
-        }
-        .marineListCell()
+      } header: {
+        Text("Navigation").marineSectionHeader()
       }
-    } header: {
-      Text("Navigation").marineSectionHeader()
     }
   }
 
@@ -83,15 +110,6 @@ struct RouteNavigationSection: View {
     } label: {
       Label("Reverse Direction", systemImage: MarineIcon.reverse.rawValue)
         .marineFont(.body)
-    }
-    .marineListCell()
-
-    Button(role: .destructive) {
-      activeRouteService.stopRoute()
-    } label: {
-      Label("Stop Route", systemImage: MarineIcon.stop.rawValue)
-        .marineFont(.body)
-        .foregroundStyle(marineTheme.colors.destructive)
     }
     .marineListCell()
   }

@@ -22,6 +22,8 @@ struct TrackDetailView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var showDeleteConfirmation = false
   @State private var errorMessage: String?
+  /// True while the track points are loading for the chart; guards against double taps on the chart controls.
+  @State private var isChartBusy = false
 
   init(
     sessionID: String,
@@ -50,153 +52,93 @@ struct TrackDetailView: View {
   }
   
   var body: some View {
-    VStack(spacing: 0) {
-      List {
-        // Identity Section
-        if viewModel.isEditing {
-          Section {
-            VStack(alignment: .leading, spacing: MarineTheme.Spacing.small) {
-              Text("Name")
-                .marineFont(.caption)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-              TextField("Track Name", text: $viewModel.name)
-                .marineFont(.body)
-            }
-            .marineListCell()
-            
-            VStack(alignment: .leading, spacing: MarineTheme.Spacing.small) {
-              Text("Description")
-                .marineFont(.caption)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-              MarineExpandingTextEditor(
-                placeholder: "Track Description (Optional)",
-                text: $viewModel.description
-              )
-            }
-            .marineListCell()
-          }
-        } else if let description = viewModel.trimmedDescription {
-          Section {
-            VStack(alignment: .leading, spacing: MarineTheme.Spacing.small) {
-              Text("Description")
-                .marineFont(.caption)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-              Text(description)
-                .marineFont(.body)
-                .foregroundStyle(marineTheme.colors.textPrimary)
-            }
-            .marineListCell()
-          }
-        }
-        
-        // Metrics Section (Static)
-        Section {
-          DetailRow(
-            label: "Start Time",
-            value: viewModel.session?.startTime.formatted(date: .abbreviated, time: .shortened) ?? "---"
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "End Time",
-            value: viewModel.session?.endTime?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Active")
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "Duration",
-            value: viewModel.totalDuration?.marineFormatted ?? "---"
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "Length",
-            value: viewModel.totalDistanceOverGround?.marineNauticalMilesFormatted ?? "---"
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "Segments",
-            value: viewModel.segmentCount.map { String($0) } ?? "---"
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "Points",
-            value: viewModel.totalPointCount.map { String($0) } ?? "---"
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "Max Speed",
-            value: viewModel.maxSpeedOverGround?.marineFormatted ?? "---"
-          )
-          .marineListCell()
-          
-          DetailRow(
-            label: "Average Speed",
-            value: viewModel.totalAverageSpeedOverGround?.marineFormatted ?? "---"
-          )
-          .marineListCell()
-        } header: {
-          Text("Details").marineSectionHeader()
-        } footer: {
-          if viewModel.isEditing {
-            Button(action: {
-              showDeleteConfirmation = true
-            }) {
-              HStack {
-                Image(marineIcon: .delete)
-                Text("Delete")
-              }
-            }
-            .buttonStyle(MarineButtonStyle(.destructive))
-            .disabled(!viewModel.canDelete)
-            .textCase(nil)
-            .padding(.top, MarineTheme.Spacing.medium)
-          }
-        }
-      }
-      .listStyle(.insetGrouped)
-      .marineListBackground()
-      .environment(\.defaultMinListRowHeight, marineTheme.minTouchTarget)
-      
-      if !viewModel.isEditing {
-        VStack(spacing: MarineTheme.Spacing.small) {
-          Button(action: {
-            viewModel.startExport()
-          }) {
-            exportButtonLabel
-          }
-          .buttonStyle(MarineButtonStyle(.secondary))
+    List {
+      MarineIdentitySection(
+        isEditing: viewModel.isEditing,
+        name: $viewModel.name,
+        description: $viewModel.description,
+        readOnlyDescription: viewModel.trimmedDescription
+      )
 
-          let isVisible = chartViewModel.displayedTrackSessionID == viewModel.sessionID
-          Button(action: {
-            Task {
-              do {
-                if isVisible {
-                  chartViewModel.clearSavedTrack()
-                } else {
-                  if let onViewRequested = onViewRequested {
-                    try await onViewRequested(viewModel.sessionID)
-                  }
-                }
-              } catch {
-                Logger.chart.error("Failed to load and display track \(viewModel.sessionID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                errorMessage = String(localized: "Failed to load track points.")
-              }
-            }
-          }) {
-            HStack {
-              Image(marineIcon: isVisible ? .visibilityOff : .visibilityOn)
-              Text(isVisible ? "Hide from Chart" : "Show on Chart")
-            }
-          }
-          .buttonStyle(MarineButtonStyle(isVisible ? .secondary : .primary))
-        }
-        .padding(MarineTheme.Spacing.medium)
-        .background(marineTheme.colors.surfaceBackground)
+      // Metrics Section (Static)
+      Section {
+        MarineDetailRow(
+          label: "Start Time",
+          value: viewModel.session?.startTime.formatted(date: .abbreviated, time: .shortened) ?? "---"
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "End Time",
+          value: viewModel.session?.endTime?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "Active")
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "Duration",
+          value: viewModel.totalDuration?.marineFormatted ?? "---"
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "Length",
+          value: viewModel.totalDistanceOverGround?.marineNauticalMilesFormatted ?? "---"
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "Segments",
+          value: viewModel.segmentCount.map { String($0) } ?? "---"
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "Points",
+          value: viewModel.totalPointCount.map { String($0) } ?? "---"
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "Max Speed",
+          value: viewModel.maxSpeedOverGround?.marineFormatted ?? "---"
+        )
+        .marineListCell()
+
+        MarineDetailRow(
+          label: "Average Speed",
+          value: viewModel.totalAverageSpeedOverGround?.marineFormatted ?? "---"
+        )
+        .marineListCell()
+      } header: {
+        Text("Details").marineSectionHeader()
       }
+
+      MarineChartSection(
+        isVisible: Binding(
+          get: { isDisplayedOnChart },
+          set: { setDisplayedOnChart($0) }
+        ),
+        isBusy: isChartBusy,
+        // Unlike routes and waypoints, a track's visibility is not persisted: the chart shows a single saved track.
+        footer: "Only one saved track is shown on the chart at a time.",
+        // Centering closes the panel, which would throw away an edit in progress: only offered while reading.
+        onCenter: (viewModel.isEditing || onViewRequested == nil) ? nil : { centerOnChart() }
+      )
+
+      if viewModel.isEditing {
+        MarineDestructiveSection(title: "Delete Track", isDisabled: !viewModel.canDelete) {
+          showDeleteConfirmation = true
+        }
+      }
+    }
+    .marineDetailList()
+    .marineBottomActionBar(isPresented: !viewModel.isEditing) {
+      Button(action: {
+        viewModel.startExport()
+      }) {
+        exportButtonLabel
+      }
+      .buttonStyle(MarineButtonStyle(.primary))
     }
     .overlay {
       if viewModel.isExporting {
@@ -296,6 +238,49 @@ struct TrackDetailView: View {
     }
   }
   
+  // MARK: - Chart
+
+  private var isDisplayedOnChart: Bool {
+    chartViewModel.displayedTrackSessionID == viewModel.sessionID
+  }
+
+  /// Shows or hides the track without moving the camera (the user may just want to see it under the panel).
+  private func setDisplayedOnChart(_ shouldDisplay: Bool) {
+    guard !isChartBusy else { return }
+    let chartViewModel = self.chartViewModel
+    let sessionID = viewModel.sessionID
+    isChartBusy = true
+    Task {
+      defer { isChartBusy = false }
+      do {
+        if shouldDisplay {
+          try await chartViewModel.loadAndDisplaySavedTrack(sessionID: sessionID, centerOnTrack: false)
+        } else {
+          chartViewModel.clearSavedTrack()
+        }
+      } catch {
+        Logger.chart.error("Failed to load and display track \(sessionID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        errorMessage = String(localized: "Failed to load track points.")
+      }
+    }
+  }
+
+  /// Displays the track (if needed), frames it and gets the panel out of the way (the host's `onViewRequested`).
+  private func centerOnChart() {
+    guard !isChartBusy, let onViewRequested else { return }
+    let sessionID = viewModel.sessionID
+    isChartBusy = true
+    Task {
+      defer { isChartBusy = false }
+      do {
+        try await onViewRequested(sessionID)
+      } catch {
+        Logger.chart.error("Failed to load and display track \(sessionID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        errorMessage = String(localized: "Failed to load track points.")
+      }
+    }
+  }
+
   private var displayTitle: String {
     if !viewModel.name.isEmpty {
       return viewModel.name
@@ -313,5 +298,3 @@ struct TrackDetailView: View {
     }
   }
 }
-
-private typealias DetailRow = MarineDetailRow

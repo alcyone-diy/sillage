@@ -412,6 +412,9 @@
     "Center Coordinates" : {
 
     },
+    "Center on Chart" : {
+
+    },
     "Change Zone" : {
 
     },
@@ -622,6 +625,9 @@
     "Delete Route?" : {
 
     },
+    "Delete Track" : {
+
+    },
     "Delete Track?" : {
 
     },
@@ -635,6 +641,9 @@
 
     },
     "Description" : {
+
+    },
+    "Description (Optional)" : {
 
     },
     "Deselect" : {
@@ -1422,6 +1431,9 @@
     "OK" : {
 
     },
+    "Only one saved track is shown on the chart at a time." : {
+
+    },
     "Open Settings" : {
 
     },
@@ -1605,9 +1617,6 @@
     "Route complete" : {
 
     },
-    "Route name" : {
-
-    },
     "Route navigation, waypoint %lld of %lld" : {
       "localizations" : {
         "en" : {
@@ -1709,9 +1718,6 @@
     "Shout 'Man Overboard!' and appoint a dedicated visual spotter." : {
 
     },
-    "Show" : {
-
-    },
     "Show Details" : {
 
     },
@@ -1801,6 +1807,9 @@
 
     },
     "Start Route" : {
+
+    },
+    "Start Route…" : {
 
     },
     "Start Time" : {
@@ -1988,13 +1997,7 @@
     "Track" : {
 
     },
-    "Track Description (Optional)" : {
-
-    },
     "Track Log Distance" : {
-
-    },
-    "Track Name" : {
 
     },
     "Track Recording" : {
@@ -2166,13 +2169,7 @@
     "Waypoint bearings, cross-track error (XTE), ruler measurements, and anchor swing distances use spherical Great Circle trigonometry (R = 6,371 km). Recorded track distances use the WGS-84 ellipsoid, while the COG predictor vector projects along a Mercator rhumb line." : {
 
     },
-    "Waypoint Description (Optional)" : {
-
-    },
     "Waypoint in Use" : {
-
-    },
-    "Waypoint Name" : {
 
     },
     "Waypoint not found in the database." : {
@@ -2240,9 +2237,6 @@
 
     },
     "Zenith 102° (-12°)" : {
-
-    },
-    "Zoom to Route" : {
 
     }
   },

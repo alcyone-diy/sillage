@@ -16,8 +16,9 @@ struct WaypointDetailView: View {
   @Environment(\.marineTheme) private var marineTheme
   @Environment(ChartViewModel.self) private var chartViewModel: ChartViewModel?
   @Environment(AppViewModel.self) private var appViewModel: AppViewModel?
+  @Environment(PanelManagerViewModel.self) private var panelManager: PanelManagerViewModel?
   @Environment(RouteService.self) private var routeService
-  
+
   @Bindable var viewModel: WaypointDetailViewModel
   var onGoToRequested: ((String) -> Void)?
   var onCancelNavigationRequested: (() -> Void)?
@@ -28,222 +29,177 @@ struct WaypointDetailView: View {
   @State private var showActiveRouteBlock = false
   
   var body: some View {
-    VStack(spacing: 0) {
-      Form {
-        if viewModel.isEditable {
-          Section {
-            VStack(alignment: .leading, spacing: MarineTheme.Spacing.small) {
-              Text("Name")
-                .marineFont(.caption)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-              TextField("Waypoint Name", text: $viewModel.name)
-                .marineFont(.body)
-            }
-            .marineListCell()
-            
-            VStack(alignment: .leading, spacing: MarineTheme.Spacing.small) {
-              Text("Description")
-                .marineFont(.caption)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-              MarineExpandingTextEditor(
-                placeholder: "Waypoint Description (Optional)",
-                text: $viewModel.description
-              )
-            }
-            .marineListCell()
-          }
-        } else if let description = viewModel.trimmedDescription {
-          Section {
-            VStack(alignment: .leading, spacing: MarineTheme.Spacing.small) {
-              Text("Description")
-                .marineFont(.caption)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-              Text(description)
-                .marineFont(.body)
-                .foregroundStyle(marineTheme.colors.textPrimary)
-            }
-            .marineListCell()
-          }
-        }
-        
-        Section {
-          ColorPicker("Color", selection: $viewModel.color, supportsOpacity: false)
-            .marineFont(.body)
-            .marineListCell()
-            .disabled(!viewModel.isEditable)
-            
-          Toggle(
-            "Show",
-            isOn: Binding(
-              get: { viewModel.isVisible },
-              set: { viewModel.setVisible($0) }
-            )
-          )
-            .marineFont(.body)
-            .marineListCell()
-            .tint(marineTheme.colors.primary)
-        } header: {
-          Text("Display").marineSectionHeader()
-        }
-        
-        Section {
-          VStack(alignment: .leading, spacing: 4) {
-            CoordinateInputView(
-              title: "Latitude",
-              type: .latitude,
-              hemisphere: $viewModel.latHemisphere,
-              degrees: $viewModel.latDegrees,
-              minutes: $viewModel.latMinutes
-            )
-            
-            if viewModel.latDegrees != nil && viewModel.parsedLatitude == nil {
-              Text("Invalid Latitude")
-                .foregroundStyle(.red)
-                .marineFont(.caption)
-            }
-          }
-          .marineListCell()
-          
-          VStack(alignment: .leading, spacing: 4) {
-            CoordinateInputView(
-              title: "Longitude",
-              type: .longitude,
-              hemisphere: $viewModel.lonHemisphere,
-              degrees: $viewModel.lonDegrees,
-              minutes: $viewModel.lonMinutes
-            )
-            
-            if viewModel.lonDegrees != nil && viewModel.parsedLongitude == nil {
-              Text("Invalid Longitude")
-                .foregroundStyle(.red)
-                .marineFont(.caption)
-            }
-          }
-          .marineListCell()
-          
-          if viewModel.isEditable {
-            Button(action: {
-              onModifyPositionRequested?()
-            }) {
-              HStack {
-                Image(marineIcon: .crosshair)
-                Text("Modify Position")
-              }
-            }
-            .buttonStyle(MarineButtonStyle(.secondary))
-            .marineListCell()
-          }
-        } header: {
-          Text("Location").marineSectionHeader()
-        } footer: {
-          VStack(alignment: .leading, spacing: MarineTheme.Spacing.medium) {
-            Text("Format: N/S Degrees Minutes.")
-            
-            if let _ = viewModel.editingWaypointID, viewModel.isEditable {
-              Button(action: {
-                showDeleteConfirmation = true
-              }) {
-                HStack {
-                  Image(marineIcon: .delete)
-                  Text("Delete Waypoint")
-                }
-              }
-              .buttonStyle(MarineButtonStyle(.destructive))
-              .textCase(nil)
-            }
-          }
-        }
-        .disabled(!viewModel.isEditable)
+    List {
+      MarineIdentitySection(
+        isEditing: viewModel.isEditable,
+        name: $viewModel.name,
+        description: $viewModel.description,
+        readOnlyDescription: viewModel.trimmedDescription
+      )
 
-        if !viewModel.isEditable {
-          Section {
-            HStack(alignment: .center, spacing: MarineTheme.Spacing.small) {
-              Text("Variation")
+      Section {
+        VStack(alignment: .leading, spacing: MarineTheme.Spacing.tiny) {
+          CoordinateInputView(
+            title: "Latitude",
+            type: .latitude,
+            hemisphere: $viewModel.latHemisphere,
+            degrees: $viewModel.latDegrees,
+            minutes: $viewModel.latMinutes
+          )
+          
+          if viewModel.latDegrees != nil && viewModel.parsedLatitude == nil {
+            Text("Invalid Latitude")
+              .foregroundStyle(.red)
+              .marineFont(.caption)
+          }
+        }
+        .marineListCell()
+        
+        VStack(alignment: .leading, spacing: MarineTheme.Spacing.tiny) {
+          CoordinateInputView(
+            title: "Longitude",
+            type: .longitude,
+            hemisphere: $viewModel.lonHemisphere,
+            degrees: $viewModel.lonDegrees,
+            minutes: $viewModel.lonMinutes
+          )
+          
+          if viewModel.lonDegrees != nil && viewModel.parsedLongitude == nil {
+            Text("Invalid Longitude")
+              .foregroundStyle(.red)
+              .marineFont(.caption)
+          }
+        }
+        .marineListCell()
+        
+        if viewModel.isEditable {
+          Button(action: {
+            onModifyPositionRequested?()
+          }) {
+            HStack {
+              Image(marineIcon: .crosshair)
+              Text("Modify Position")
+            }
+          }
+          .buttonStyle(MarineButtonStyle(.secondary))
+          .marineListCell()
+        }
+      } header: {
+        Text("Location").marineSectionHeader()
+      } footer: {
+        Text("Format: N/S Degrees Minutes.")
+      }
+      .disabled(!viewModel.isEditable)
+
+      Section {
+        ColorPicker("Color", selection: $viewModel.color, supportsOpacity: false)
+          .marineFont(.body)
+          .marineListCell()
+          .disabled(!viewModel.isEditable)
+      } header: {
+        Text("Display").marineSectionHeader()
+      }
+
+      MarineChartSection(
+        isVisible: Binding(
+          get: { viewModel.isVisible },
+          set: { viewModel.setVisible($0) }
+        ),
+        // Centering closes the panel, which would throw away an edit in progress: only offered while reading.
+        onCenter: canCenterOnChart ? { centerOnChart() } : nil
+      )
+
+      if !viewModel.isEditable {
+        Section {
+          HStack(alignment: .center, spacing: MarineTheme.Spacing.small) {
+            Text("Variation")
+              .marineFont(.body)
+              .foregroundColor(marineTheme.colors.textSecondary)
+
+            Spacer(minLength: MarineTheme.Spacing.small)
+
+            if let declination = viewModel.magneticDeclination {
+              Text(verbatim: declination.marineDeclinationFormatted)
+                .monospacedDigit()
+                .marineFont(.body)
+                .foregroundColor(marineTheme.colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(MarineTheme.Metrics.compactTextScaleFactor)
+                .transaction { $0.animation = nil }
+            } else if viewModel.isPointInfoLoading {
+              Text(verbatim: "1.5° W")
+                .monospacedDigit()
+                .marineFont(.body)
+                .redacted(reason: .placeholder)
+            } else {
+              Text(verbatim: "---")
+                .monospacedDigit()
                 .marineFont(.body)
                 .foregroundColor(marineTheme.colors.textSecondary)
-
-              Spacer(minLength: MarineTheme.Spacing.small)
-
-              if let declination = viewModel.magneticDeclination {
-                Text(verbatim: declination.marineDeclinationFormatted)
-                  .monospacedDigit()
-                  .marineFont(.body)
-                  .foregroundColor(marineTheme.colors.textPrimary)
-                  .lineLimit(1)
-                  .minimumScaleFactor(MarineTheme.Metrics.compactTextScaleFactor)
-                  .transaction { $0.animation = nil }
-              } else if viewModel.isPointInfoLoading {
-                Text(verbatim: "1.5° W")
-                  .monospacedDigit()
-                  .marineFont(.body)
-                  .redacted(reason: .placeholder)
-              } else {
-                Text(verbatim: "---")
-                  .monospacedDigit()
-                  .marineFont(.body)
-                  .foregroundColor(marineTheme.colors.textSecondary)
-              }
-            }
-            .marineListCell()
-          } header: {
-            Text("MAGNETIC DECLINATION").marineSectionHeader()
-          } footer: {
-            if let footerText = viewModel.magneticDeclinationFooterText {
-              Text(verbatim: footerText)
-                .marineFont(.footnote)
-                .foregroundStyle(.secondary)
             }
           }
+          .marineListCell()
+        } header: {
+          Text("MAGNETIC DECLINATION").marineSectionHeader()
+        } footer: {
+          if let footerText = viewModel.magneticDeclinationFooterText {
+            Text(verbatim: footerText)
+              .marineFont(.footnote)
+              .foregroundStyle(.secondary)
+          }
+        }
 
-          // Always render all 4 ephemeris rows (using "---" when unavailable) to keep layout and scanning predictable.
-          Section {
-            ForEach(SunEphemerisDisplayRow.rows(for: viewModel.sunEphemeris)) { row in
-              ephemerisRow(row)
-            }
-          } header: {
-            let referenceDate = viewModel.sunEphemeris?.referenceDate ?? viewModel.pointInfoDate ?? Date()
-            let displayTimeZone = viewModel.sunEphemeris?.timeZone ?? .current
-            let headerFormat = Date.FormatStyle(timeZone: displayTimeZone).weekday(.abbreviated).day().month(.abbreviated)
-            let dateString = referenceDate.formatted(headerFormat).uppercased()
-            Text("SOLAR EPHEMERIS - \(dateString)")
-              .marineSectionHeader()
-          } footer: {
-            if let footerText = SunEphemerisDisplayRow.footerText(for: viewModel.sunEphemeris) {
-              Text(verbatim: footerText)
-                .marineFont(.footnote)
-                .foregroundStyle(marineTheme.colors.textSecondary)
-            }
+        // Always render all 4 ephemeris rows (using "---" when unavailable) to keep layout and scanning predictable.
+        Section {
+          ForEach(SunEphemerisDisplayRow.rows(for: viewModel.sunEphemeris)) { row in
+            ephemerisRow(row)
+          }
+        } header: {
+          let referenceDate = viewModel.sunEphemeris?.referenceDate ?? viewModel.pointInfoDate ?? Date()
+          let displayTimeZone = viewModel.sunEphemeris?.timeZone ?? .current
+          let headerFormat = Date.FormatStyle(timeZone: displayTimeZone).weekday(.abbreviated).day().month(.abbreviated)
+          let dateString = referenceDate.formatted(headerFormat).uppercased()
+          Text("SOLAR EPHEMERIS - \(dateString)")
+            .marineSectionHeader()
+        } footer: {
+          if let footerText = SunEphemerisDisplayRow.footerText(for: viewModel.sunEphemeris) {
+            Text(verbatim: footerText)
+              .marineFont(.footnote)
+              .foregroundStyle(marineTheme.colors.textSecondary)
           }
         }
       }
-      .marineListBackground()
-      
-      if let waypointID = viewModel.editingWaypointID, !viewModel.isEditable {
-        VStack(spacing: MarineTheme.Spacing.small) {
-          if viewModel.isGoTo {
-            Button(action: {
-              onCancelNavigationRequested?()
-            }) {
-              HStack {
-                Image(marineIcon: .cancelAction)
-                Text("Cancel Navigation")
-              }
-            }
-            .buttonStyle(MarineButtonStyle(.cancel))
-          } else {
-            Button(action: {
-              onGoToRequested?(waypointID)
-            }) {
-              HStack {
-                Image(marineIcon: .waypoint)
-                Text("Go To")
-              }
-            }
-            .buttonStyle(MarineButtonStyle(.primary))
-          }
+
+      if viewModel.editingWaypointID != nil, viewModel.isEditable {
+        MarineDestructiveSection(title: "Delete Waypoint") {
+          showDeleteConfirmation = true
         }
-        .padding(MarineTheme.Spacing.medium)
-        .background(marineTheme.colors.surfaceBackground)
+      }
+    }
+    .marineDetailList()
+    .marineBottomActionBar(isPresented: viewModel.editingWaypointID != nil && !viewModel.isEditable) {
+      if let waypointID = viewModel.editingWaypointID {
+        if viewModel.isGoTo {
+          Button(action: {
+            onCancelNavigationRequested?()
+          }) {
+            HStack {
+              Image(marineIcon: .cancelAction)
+              Text("Cancel Navigation")
+            }
+          }
+          .buttonStyle(MarineButtonStyle(.cancel))
+        } else {
+          Button(action: {
+            onGoToRequested?(waypointID)
+          }) {
+            HStack {
+              Image(marineIcon: .waypoint)
+              Text("Go To")
+            }
+          }
+          .buttonStyle(MarineButtonStyle(.primary))
+        }
       }
     }
     .alert(
@@ -300,7 +256,7 @@ struct WaypointDetailView: View {
               }
             } label: {
               Image(marineIcon: .close)
-                .padding(8)
+                .padding(MarineTheme.Spacing.small)
                 .contentShape(Rectangle())
             }
             .accessibilityLabel(String(localized: "Cancel"))
@@ -310,7 +266,7 @@ struct WaypointDetailView: View {
               requestSave()
             } label: {
               Image(marineIcon: .save)
-                .padding(8)
+                .padding(MarineTheme.Spacing.small)
                 .contentShape(Rectangle())
             }
             .disabled(!viewModel.isValid || viewModel.isSaving)
@@ -352,6 +308,24 @@ struct WaypointDetailView: View {
           appViewModel?.activeWaypointDetailViewModel = nil
         }
       }
+  }
+
+  // MARK: - Chart
+
+  private var canCenterOnChart: Bool {
+    viewModel.editingWaypointID != nil && !viewModel.isEditable
+      && viewModel.currentCoordinate != nil && chartViewModel != nil
+  }
+
+  /// Frames the waypoint on the chart and gets the panel out of the way.
+  private func centerOnChart() {
+    guard let coordinate = viewModel.currentCoordinate else { return }
+    // A hidden waypoint would be framed but invisible: make it visible first.
+    if !viewModel.isVisible {
+      viewModel.setVisible(true)
+    }
+    chartViewModel?.centerCamera(on: coordinate)
+    panelManager?.closePanel()
   }
 
   // MARK: - Save & Route Usage

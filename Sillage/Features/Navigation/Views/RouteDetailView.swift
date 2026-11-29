@@ -36,6 +36,8 @@ struct RouteDetailView: View {
   @Environment(RouteService.self) private var routeService
 
   @State private var showDeleteConfirmation = false
+  /// Owned here (not by an `EditButton`) so "Done" can also commit the name.
+  @State private var editMode: EditMode = .inactive
 
   var body: some View {
     Group {
@@ -81,25 +83,49 @@ struct RouteDetailView: View {
   @ViewBuilder
   private func content(for route: Route) -> some View {
     List {
-      nameSection
+      MarineIdentitySection(
+        isEditing: editMode.isEditing,
+        name: $viewModel.nameDraft,
+        onNameSubmit: { viewModel.commitName() }
+      )
       RouteNavigationSection(route: route)
       summarySection(for: route)
-      chartSection(for: route)
+      MarineChartSection(
+        isVisible: Binding(
+          get: { route.isVisible },
+          set: { viewModel.setVisibility($0) }
+        ),
+        // Same rule as waypoint and track: centering closes the panel, so it is only offered while reading.
+        onCenter: editMode.isEditing ? nil : route.boundingBox.map { bounds in
+          { centerOnChart(route, bounds: bounds) }
+        }
+      )
       pointsSection(for: route)
       legsSection(for: route)
       actionsSection(for: route)
-      if !isLocked(route) {
-        deleteSection
+      // Same rule as waypoint and track: deleting is only offered while editing, never one tap away while reading.
+      if editMode.isEditing && !isLocked(route) {
+        MarineDestructiveSection(title: "Delete Route") {
+          showDeleteConfirmation = true
+        }
       }
     }
-    .listStyle(.insetGrouped)
-    .marineListBackground()
-    .environment(\.defaultMinListRowHeight, marineTheme.minTouchTarget)
+    .marineDetailList()
+    .environment(\.editMode, $editMode)
+    .marineBottomActionBar(isPresented: !editMode.isEditing) {
+      RouteNavigationPrimaryAction(route: route)
+    }
     .toolbar {
-      // Reorder handles and delete controls on the points; swipe actions work without edit mode.
-      if !isLocked(route) {
-        ToolbarItem(placement: .primaryAction) {
-          EditButton()
+      // Edit unlocks the points (reorder handles, delete controls) and the name. Their changes are applied
+      // immediately, so there is deliberately no Cancel: "Done" only closes the edit mode.
+      ToolbarItem(placement: .primaryAction) {
+        Button(editMode.isEditing ? "Done" : "Edit") {
+          if editMode.isEditing {
+            viewModel.commitName()
+          }
+          withAnimation {
+            editMode = editMode.isEditing ? .inactive : .active
+          }
         }
       }
     }
@@ -110,65 +136,33 @@ struct RouteDetailView: View {
     routeService.lockedRouteID == route.id
   }
 
-  private var nameSection: some View {
-    Section {
-      TextField("Route name", text: $viewModel.nameDraft)
-        .marineFont(.body)
-        .submitLabel(.done)
-        .onSubmit { viewModel.commitName() }
-        .marineListCell()
-    } header: {
-      Text("Name").marineSectionHeader()
-    }
-  }
-
+  /// Points and distance side by side: one row instead of two keeps the point list high on screen in Glove Mode.
   private func summarySection(for route: Route) -> some View {
     Section {
-      LabeledContent("Points", value: "\(route.points.count)")
-        .marineFont(.body)
-        .marineListCell()
-      LabeledContent(
-        "Distance",
-        value: route.totalDistance?.marineNauticalMilesFormatted(locale: locale) ?? "---"
-      )
-      .marineFont(.body)
+      HStack(alignment: .top, spacing: MarineTheme.Spacing.medium) {
+        MarineDetailRow(label: "Points", value: "\(route.points.count)")
+          .frame(maxWidth: .infinity, alignment: .leading)
+        MarineDetailRow(
+          label: "Distance",
+          value: route.totalDistance?.marineNauticalMilesFormatted(locale: locale) ?? "---"
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
       .marineListCell()
     } header: {
       Text("Summary").marineSectionHeader()
     }
   }
 
-  private func chartSection(for route: Route) -> some View {
-    Section {
-      Toggle(
-        "Show on Chart",
-        isOn: Binding(
-          get: { route.isVisible },
-          set: { viewModel.setVisibility($0) }
-        )
-      )
-      .marineFont(.body)
-      .marineListCell()
-      .tint(marineTheme.colors.primary)
-
-      if let bounds = route.boundingBox {
-        Button {
-          // A hidden route would be framed but invisible: make it visible first.
-          if !route.isVisible {
-            viewModel.setVisibility(true)
-          }
-          // Same insets as the Go To framing: keeps the route clear of the top HUD and the bottom floating buttons.
-          chartViewModel.fitBounds(bounds, padding: MarineTheme.navigationTargetFramingPadding)
-          panelManager.closePanel()
-        } label: {
-          Label("Zoom to Route", systemImage: MarineIcon.route.rawValue)
-            .marineFont(.body)
-        }
-        .marineListCell()
-      }
-    } header: {
-      Text("Chart").marineSectionHeader()
+  /// Frames the whole route on the chart and gets the panel out of the way.
+  private func centerOnChart(_ route: Route, bounds: GeographicBoundingBox) {
+    // A hidden route would be framed but invisible: make it visible first.
+    if !route.isVisible {
+      viewModel.setVisibility(true)
     }
+    // Same insets as the Go To framing: keeps the route clear of the top HUD and the bottom floating buttons.
+    chartViewModel.fitBounds(bounds, padding: MarineTheme.navigationTargetFramingPadding)
+    panelManager.closePanel()
   }
 
   private func pointsSection(for route: Route) -> some View {
@@ -197,8 +191,9 @@ struct RouteDetailView: View {
         }
         .marineListCell()
         // A route keeps at least 2 points: the last two cannot be removed.
-        .deleteDisabled(isLocked(route) || !viewModel.canRemovePoints)
-        .moveDisabled(isLocked(route))
+        // Deleting is immediate and has no undo: it is not reachable by an accidental swipe outside the edit mode.
+        .deleteDisabled(isLocked(route) || !viewModel.canRemovePoints || !editMode.isEditing)
+        .moveDisabled(isLocked(route) || !editMode.isEditing)
       }
       .onMove { offsets, destination in
         viewModel.movePoints(fromOffsets: offsets, toOffset: destination)
@@ -335,15 +330,4 @@ struct RouteDetailView: View {
     }
   }
 
-  private var deleteSection: some View {
-    Section {
-      Button(role: .destructive) {
-        showDeleteConfirmation = true
-      } label: {
-        Label("Delete Route", systemImage: MarineIcon.delete.rawValue)
-          .marineFont(.body)
-      }
-      .marineListCell()
-    }
-  }
 }
