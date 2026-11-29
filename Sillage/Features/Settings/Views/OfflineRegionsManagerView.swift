@@ -101,8 +101,7 @@ struct OfflineRegionsManagerView: View {
       }
     }
     .marineListBackground()
-    .navigationTitle("Offline Charts")
-    .navigationBarTitleDisplayMode(.inline)
+    .marineInlineTitle("Offline Charts", icon: .offlineChart)
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Button {

@@ -148,7 +148,7 @@ struct CommandPanelView: View {
         Label {
           Text("Tracks").foregroundStyle(.primary)
         } icon: {
-          Image(marineIcon: .track).foregroundStyle(.blue)
+          Image(marineIcon: .track).foregroundStyle(marineTheme.colors.accent)
         }
         .marineFont(.body)
       }
@@ -158,7 +158,7 @@ struct CommandPanelView: View {
         Label {
           Text("Waypoints").foregroundStyle(.primary)
         } icon: {
-          Image(marineIcon: .waypoint).foregroundStyle(.blue)
+          Image(marineIcon: .waypoint).foregroundStyle(marineTheme.colors.accent)
         }
         .marineFont(.body)
       }
@@ -168,7 +168,7 @@ struct CommandPanelView: View {
         Label {
           Text("Routes").foregroundStyle(.primary)
         } icon: {
-          Image(marineIcon: .route).foregroundStyle(.blue)
+          Image(marineIcon: .route).foregroundStyle(marineTheme.colors.accent)
         }
         .marineFont(.body)
       }

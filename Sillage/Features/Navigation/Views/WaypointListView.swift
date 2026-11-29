@@ -77,8 +77,7 @@ struct WaypointListView: View {
     }
     .listStyle(.insetGrouped)
     .marineListBackground()
-    .navigationTitle("Waypoints")
-    .navigationBarTitleDisplayMode(.inline)
+    .marineInlineTitle("Waypoints", icon: .waypoint)
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Button {

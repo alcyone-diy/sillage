@@ -23,8 +23,7 @@ struct TracksManagerView: View {
     .listStyle(.insetGrouped)
     .marineListBackground()
     .handleTrackRecordingErrors()
-    .navigationTitle("Track Manager")
-    .navigationBarTitleDisplayMode(.inline)
+    .marineInlineTitle("Tracks", icon: .track)
     .environment(\.defaultMinListRowHeight, marineTheme.minTouchTarget)
   }
 }

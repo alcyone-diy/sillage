@@ -54,8 +54,7 @@ struct RouteListView: View {
     }
     .listStyle(.insetGrouped)
     .marineListBackground()
-    .navigationTitle("Routes")
-    .navigationBarTitleDisplayMode(.inline)
+    .marineInlineTitle("Routes", icon: .route)
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Button {
@@ -136,10 +135,6 @@ private struct RouteRowView: View {
 
   var body: some View {
     HStack(spacing: MarineTheme.Spacing.medium) {
-      Image(marineIcon: .route)
-        .foregroundStyle(route.displayColor)
-        .marineFont(.body)
-
       VStack(alignment: .leading, spacing: MarineTheme.Spacing.tiny) {
         Text(route.name)
           .foregroundStyle(.primary)
