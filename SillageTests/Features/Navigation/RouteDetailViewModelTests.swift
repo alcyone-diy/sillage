@@ -113,6 +113,41 @@ struct RouteDetailViewModelTests {
     #expect(service.currentRoutes.count == 2)
   }
 
+  @Test("A second duplication started while one is running is ignored")
+  func concurrentDuplicationIsIgnored() async throws {
+    let (sut, service, _) = try await makeSUT()
+
+    async let first = sut.duplicate()
+    async let second = sut.duplicate()
+    let results = await [first, second]
+
+    #expect(results.compactMap { $0 }.count == 1)
+    #expect(service.currentRoutes.count == 2)
+  }
+
+  // A double tap usually lands after the save but during the pop animation: the guard must still be closed then.
+  @Test("A duplication after a successful one is ignored")
+  func duplicationAfterSuccessIsIgnored() async throws {
+    let (sut, service, _) = try await makeSUT()
+    #expect(!sut.isDuplicating)
+    #expect(await sut.duplicate() != nil)
+    #expect(sut.isDuplicating)
+
+    #expect(await sut.duplicate() == nil)
+    #expect(service.currentRoutes.count == 2)
+  }
+
+  @Test("A failed duplication reports the error and releases the guard")
+  func failedDuplicationReleasesTheGuard() async throws {
+    let (sut, service, route) = try await makeSUT()
+    try await service.deleteRoute(id: route.id)
+
+    #expect(await sut.duplicate() == nil)
+
+    #expect((sut.activeError as? RouteError) == .notFound)
+    #expect(!sut.isDuplicating)
+  }
+
   @Test("An error published by the service is shown by the screen and cleared on dismissal")
   func publishedEditErrorIsDisplayedAndDismissed() async throws {
     let (sut, service, _) = try await makeSUT()

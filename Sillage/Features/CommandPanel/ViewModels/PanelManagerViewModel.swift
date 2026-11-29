@@ -146,6 +146,30 @@ public final class PanelManagerViewModel {
     )
   }
 
+  /// Replaces the current screen with `destination` in two visible steps: the current screen is popped, then
+  /// `destination` is pushed once the pop animation has finished. The user sees the old screen leave and the new
+  /// one arrive, and "back" from the new screen goes to the one before, not to a screen they have just left.
+  /// The push is deferred (never started during the pop) to avoid a pop/push glitch.
+  ///
+  /// `expectedTop` is the screen the caller replaces. The caller usually decides after an `await` (e.g. a save), by
+  /// which time the user may have gone back: without this check we would pop and replace whatever screen is now
+  /// on top. Does nothing if the top is not `expectedTop`.
+  public func replaceTop(replacing expectedTop: CommandDestination, with destination: CommandDestination) {
+    guard commandPath.last == expectedTop else { return }
+    var remainingPath = commandPath
+    remainingPath.removeLast()
+    withAnimation(.default) {
+      commandPath = remainingPath
+    } completion: { [weak self] in
+      // Compared on the whole path, not its depth: another screen opened meanwhile at the same depth must not
+      // receive the push. Back again or panel closed during the pop: do nothing.
+      guard let self, self.commandPath == remainingPath else { return }
+      withAnimation(.default) {
+        self.commandPath.append(destination)
+      }
+    }
+  }
+
   /// Handles UIKit native sheet dismissal completion.
   /// Clears the command path only when the panel is genuinely closed (not suspended or rotating to a drawer).
   public func handleSheetDismissed() {

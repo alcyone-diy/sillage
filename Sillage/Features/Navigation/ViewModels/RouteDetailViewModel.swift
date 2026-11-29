@@ -21,6 +21,9 @@ public final class RouteDetailViewModel {
   public let routeID: String
   public var nameDraft: String
   public var activeError: (any Error)?
+  /// True from the start of `duplicate()` until it fails; it stays true after a success (see `duplicate()`).
+  /// The view disables the Duplicate button meanwhile.
+  public private(set) var isDuplicating = false
 
   private let routeService: RouteService
 
@@ -117,11 +120,22 @@ public final class RouteDetailViewModel {
   }
 
   /// Duplicates the route and returns the copy so the view can open it.
+  /// Returns `nil` without doing anything once a duplication has started: a double tap (gloves, a boat pitching)
+  /// must not create two copies nor trigger two navigations.
+  ///
+  /// The guard deliberately stays closed after a success: the view then replaces this screen with the copy, and
+  /// the pop animation lasts long enough (~0.35 s) for a second tap to land. Only a failure releases it, otherwise
+  /// the button would stay disabled for good. This assumes the screen is discarded right after a success; if the
+  /// user opens a sub-screen during the save, the replacement is skipped and the button stays disabled until
+  /// this screen is recreated.
   public func duplicate() async -> Route? {
+    guard !isDuplicating else { return nil }
+    isDuplicating = true
     do {
       return try await routeService.duplicateRoute(id: routeID)
     } catch {
       activeError = error
+      isDuplicating = false
       return nil
     }
   }

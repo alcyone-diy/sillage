@@ -211,6 +211,38 @@ final class PanelManagerViewModelTests: XCTestCase {
     XCTAssertEqual(dest1.hashValue, dest2.hashValue)
   }
 
+  // MARK: - Replace Top
+
+  func testReplaceTopIsIgnoredWhenPathIsEmpty() {
+    viewModel.replaceTop(replacing: .routeDetail("a"), with: .routeDetail("b"))
+
+    XCTAssertTrue(viewModel.commandPath.isEmpty)
+  }
+
+  func testReplaceTopIsIgnoredWhenTopChangedMeanwhile() {
+    // The user went back to the list while the caller was awaiting.
+    viewModel.commandPath = [.routes]
+
+    viewModel.replaceTop(replacing: .routeDetail("a"), with: .routeDetail("b"))
+
+    XCTAssertEqual(viewModel.commandPath, [.routes])
+  }
+
+  func testReplaceTopSwapsTheMatchingTop() async throws {
+    viewModel.commandPath = [.routes, .routeDetail("a")]
+    let expectedPath: [PanelManagerViewModel.CommandDestination] = [.routes, .routeDetail("b")]
+
+    viewModel.replaceTop(replacing: .routeDetail("a"), with: .routeDetail("b"))
+
+    // The push follows the pop animation's completion: wait for the final state rather than assuming
+    // the completion runs synchronously.
+    for _ in 0..<200 {
+      if viewModel.commandPath == expectedPath { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(viewModel.commandPath, expectedPath)
+  }
+
   // MARK: - Navigation Path Stack Operations
 
   func testGeoGarageNavigationStackPath() {

@@ -251,7 +251,10 @@ struct CommandPanelView: View {
     case .routes:
       RouteListView()
     case .routeDetail(let id):
+      // Keyed by route: when the path swaps one route for another (duplicate), SwiftUI must not reuse the previous
+      // screen and its ViewModel, or the new route would keep showing the old one.
       RouteDetailContainer(routeID: id, routeService: routeService)
+        .id(id)
     case .routeStart(let id):
       RouteStartView(routeID: id)
     case .trackSessionDetail(let sessionID, let session):

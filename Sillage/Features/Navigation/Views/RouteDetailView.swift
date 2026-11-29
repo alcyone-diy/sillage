@@ -278,6 +278,7 @@ struct RouteDetailView: View {
         Label("Duplicate Route", systemImage: MarineIcon.copy.rawValue)
           .marineFont(.body)
       }
+      .disabled(viewModel.isDuplicating)
       .marineListCell()
     }
   }
@@ -324,9 +325,12 @@ struct RouteDetailView: View {
   private func duplicateRoute() {
     let viewModel = self.viewModel
     let panelManager = self.panelManager
+    let originalScreen = PanelManagerViewModel.CommandDestination.routeDetail(viewModel.routeID)
     Task { [weak viewModel, weak panelManager] in
       guard let copy = await viewModel?.duplicate() else { return }
-      panelManager?.commandPath.append(.routeDetail(copy.id))
+      // The user wants to work on the copy: the original must not be what "back" returns to. Skipped if they
+      // already left this screen while the copy was being saved.
+      panelManager?.replaceTop(replacing: originalScreen, with: .routeDetail(copy.id))
     }
   }
 
