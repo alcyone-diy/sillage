@@ -542,40 +542,243 @@ final class AnchorServiceTests: XCTestCase {
     XCTAssertNotNil(mockMonitoring.requestedToken)
   }
   
-  func testAnchorService_bestAvailableFix_enforces60sTTL() async throws {
-    // 1. Setup lastKnownLocation older than 60 seconds (e.g. 120 seconds old)
-    let oldDate = Date().addingTimeInterval(-120)
-    let oldFix = NavigationFix(
-      coordinate: CLLocationCoordinate2D(latitude: 47.0, longitude: -2.0),
-      horizontalAccuracy: Measurement(value: 10, unit: .meters),
-      courseOverGround: nil,
-      courseOverGroundAccuracy: nil,
-      speedOverGround: nil,
-      speedOverGroundAccuracy: nil,
-      timestamp: oldDate
-    )
-    mockGPS.lastKnownLocation = oldFix
-    
-    // Assert bestAvailableFix returns nil because fix is expired (120s > 60s)
+  func testAnchorService_bestAvailableFix_enforces15sTTL() async throws {
+    let coord = CLLocationCoordinate2D(latitude: 47.0, longitude: -2.0)
+
+    // 1. A fix older than `maxDropFixAge` is rejected (120 s)
+    mockGPS.lastKnownLocation = makeFix(coordinate: coord, horizontalAccuracyMeters: 10, timestamp: Date().addingTimeInterval(-120))
     XCTAssertNil(service.bestAvailableFix)
-    
-    // 2. Setup fresh lastKnownLocation (30 seconds old)
-    let freshDate = Date().addingTimeInterval(-30)
-    let freshFix = NavigationFix(
-      coordinate: CLLocationCoordinate2D(latitude: 47.0, longitude: -2.0),
-      horizontalAccuracy: Measurement(value: 10, unit: .meters),
-      courseOverGround: nil,
-      courseOverGroundAccuracy: nil,
-      speedOverGround: nil,
-      speedOverGroundAccuracy: nil,
-      timestamp: freshDate
-    )
-    mockGPS.lastKnownLocation = freshFix
-    
-    // Assert bestAvailableFix returns freshFix
+
+    // 2. 30 s used to be accepted by the former 60 s TTL; it is now too old to place an anchor
+    mockGPS.lastKnownLocation = makeFix(coordinate: coord, horizontalAccuracyMeters: 10, timestamp: Date().addingTimeInterval(-30))
+    XCTAssertNil(service.bestAvailableFix)
+
+    // 3. A fix within the TTL is accepted
+    mockGPS.lastKnownLocation = makeFix(coordinate: coord, horizontalAccuracyMeters: 10, timestamp: Date().addingTimeInterval(-10))
     XCTAssertEqual(service.bestAvailableFix?.coordinate.latitude, 47.0)
   }
-  
+
+  // MARK: - Stale Fix Protection (drop & pending resolution)
+
+  /// Mutable clock shared with the service under test; only touched from the main actor.
+  private final class TestClock: @unchecked Sendable {
+    var date = Date(timeIntervalSince1970: 1_800_000_000)
+    var instant = ContinuousClock.now
+
+    func advance(_ seconds: TimeInterval) {
+      date = date.addingTimeInterval(seconds)
+      instant = instant.advanced(by: .seconds(seconds))
+    }
+  }
+
+  private func makeClockedService(_ clock: TestClock) async throws -> AnchorService {
+    service.clear()
+    try await waitFor { !self.mockGPS.isSubscribed }
+    let clockedService = AnchorService(
+      positioningService: mockGPS,
+      preferencesService: mockPrefs,
+      notificationService: mockNotif,
+      permissionService: mockPermission,
+      backgroundMonitoringService: mockMonitoring,
+      alarmAudioService: mockAudio,
+      stateStore: mockStateStore,
+      now: { clock.date },
+      monotonicNow: { clock.instant }
+    )
+    try await waitFor { self.mockGPS.isSubscribed }
+    return clockedService
+  }
+
+  /// Delivers a fix through the GPS stream and waits until the service processed it.
+  /// Each fix of a test must have a distinct latitude so the wait is unambiguous.
+  private func deliver(_ fix: NavigationFix, to target: AnchorService) async throws {
+    mockGPS.simulateFix(fix)
+    try await waitFor { target.latestFix?.coordinate.latitude == fix.coordinate.latitude }
+  }
+
+  private func makeClockedFix(
+    latitude: Double,
+    clock: TestClock,
+    ageSeconds: TimeInterval
+  ) -> NavigationFix {
+    makeFix(
+      coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: -2.0),
+      horizontalAccuracyMeters: 5,
+      timestamp: clock.date.addingTimeInterval(-ageSeconds)
+    )
+  }
+
+  func testAnchorService_drop_withStaleLatestFix_fallsBackToPendingPosition() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 300), to: clockedService)
+    mockGPS.lastKnownLocation = nil
+
+    XCTAssertNil(clockedService.bestAvailableFix)
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+    XCTAssertNil(clockedService.activeWatch?.coordinate)
+  }
+
+  func testAnchorService_bestAvailableFix_prefersFreshLastKnownLocationOverStaleLatestFix() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 300), to: clockedService)
+    mockGPS.lastKnownLocation = makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 5)
+
+    XCTAssertEqual(clockedService.bestAvailableFix?.coordinate.latitude, 11.0)
+  }
+
+  func testAnchorService_bestAvailableFix_futureLatestFixDoesNotMaskFreshLastKnownLocation() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: -600), to: clockedService)
+    mockGPS.lastKnownLocation = makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 2)
+
+    XCTAssertEqual(clockedService.bestAvailableFix?.coordinate.latitude, 11.0)
+  }
+
+  func testAnchorService_bestAvailableFix_rejectsFutureTimestamp() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: -60)
+
+    XCTAssertNil(clockedService.bestAvailableFix)
+  }
+
+  func testAnchorService_pendingDrop_bufferedStaleBatch_staysPending() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = nil
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    // CoreLocation buffered batch: increasing measurement times delivered within milliseconds.
+    mockGPS.simulateFix(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 300))
+    mockGPS.simulateFix(makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 299))
+    mockGPS.simulateFix(makeClockedFix(latitude: 12.0, clock: clock, ageSeconds: 298))
+    try await waitFor { clockedService.latestFix?.coordinate.latitude == 12.0 }
+
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+    XCTAssertNil(clockedService.activeWatch?.coordinate)
+  }
+
+  func testAnchorService_pendingDrop_cachedFixThenFreshFix_anchorsOnFreshFix() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = nil
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 300), to: clockedService)
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+
+    clock.advance(1)
+    try await deliver(makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 0), to: clockedService)
+
+    XCTAssertEqual(clockedService.status, .dropped)
+    XCTAssertEqual(clockedService.activeWatch?.coordinate?.latitude, 11.0)
+  }
+
+  func testAnchorService_pendingDrop_offsetClockWithLiveStream_anchorsOnSecondFix() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = nil
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    // System clock 5 min ahead of GNSS time: every fix looks stale, but time advances at the real pace.
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 300), to: clockedService)
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+
+    clock.advance(1)
+    try await deliver(makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 300), to: clockedService)
+
+    XCTAssertEqual(clockedService.status, .dropped)
+    XCTAssertEqual(clockedService.activeWatch?.coordinate?.latitude, 11.0)
+  }
+
+  func testAnchorService_pendingDrop_staleBatchThenOffsetClockLiveStream_anchorsOnThirdFix() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = nil
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 600), to: clockedService)
+
+    // Timestamp jump after the stale fix: rejected, but it becomes the new baseline.
+    clock.advance(1)
+    try await deliver(makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 300), to: clockedService)
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+
+    clock.advance(1)
+    try await deliver(makeClockedFix(latitude: 12.0, clock: clock, ageSeconds: 300), to: clockedService)
+
+    XCTAssertEqual(clockedService.status, .dropped)
+    XCTAssertEqual(clockedService.activeWatch?.coordinate?.latitude, 12.0)
+  }
+
+  func testAnchorService_pendingDrop_duplicatedStaleFix_staysPending() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = nil
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    let timestamp = clock.date.addingTimeInterval(-300)
+    try await deliver(makeFix(coordinate: CLLocationCoordinate2D(latitude: 10.0, longitude: -2.0), horizontalAccuracyMeters: 5, timestamp: timestamp), to: clockedService)
+    clock.advance(1)
+    try await deliver(makeFix(coordinate: CLLocationCoordinate2D(latitude: 11.0, longitude: -2.0), horizontalAccuracyMeters: 5, timestamp: timestamp), to: clockedService)
+
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+  }
+
+  func testAnchorService_pendingDrop_highRateOffsetClockStream_doesNotStarveBaseline() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    mockGPS.lastKnownLocation = nil
+    clockedService.drop(coordinate: nil, radius: Measurement(value: 40, unit: .meters))
+
+    // 2 Hz receiver on an offset clock: the 0.5 s fix must not overwrite the baseline.
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 300), to: clockedService)
+    clock.advance(0.5)
+    try await deliver(makeClockedFix(latitude: 11.0, clock: clock, ageSeconds: 300), to: clockedService)
+    XCTAssertEqual(clockedService.status, .droppedPendingPosition)
+
+    clock.advance(0.5)
+    try await deliver(makeClockedFix(latitude: 12.0, clock: clock, ageSeconds: 300), to: clockedService)
+
+    XCTAssertEqual(clockedService.status, .dropped)
+    XCTAssertEqual(clockedService.activeWatch?.coordinate?.latitude, 12.0)
+  }
+
+  func testAnchorService_lost_discardsLatestFix() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 0), to: clockedService)
+    XCTAssertNotNil(clockedService.gpsAccuracy)
+
+    struct GPSTestError: Error {}
+    mockGPS.locationContinuation?.yield(.lost(GPSTestError()))
+    try await waitFor { clockedService.latestFix == nil }
+
+    XCTAssertNil(clockedService.gpsAccuracy)
+    XCTAssertNil(clockedService.currentState.latestFix)
+  }
+
+  func testAnchorService_clear_discardsLatestFixOnlyWhenStreamStops() async throws {
+    let clock = TestClock()
+    let clockedService = try await makeClockedService(clock)
+
+    // 1. Setup updates active: the live fix survives `clear()`.
+    clockedService.startSetupLocationUpdates()
+    try await deliver(makeClockedFix(latitude: 10.0, clock: clock, ageSeconds: 0), to: clockedService)
+    clockedService.clear()
+    XCTAssertNotNil(clockedService.latestFix)
+
+    // 2. Stream really stops: the cached fix is discarded.
+    clockedService.stopSetupLocationUpdates()
+    try await waitFor { clockedService.latestFix == nil }
+    XCTAssertNil(clockedService.gpsAccuracy)
+  }
+
   func testAnchorService_dropWithoutFix_transitionsToDroppedPendingPosition_andFulfillsOnFirstFix() async throws {
     // 1. Drop anchor when no GPS fix is available
     mockGPS.lastKnownLocation = nil
@@ -866,7 +1069,8 @@ final class AnchorServiceTests: XCTestCase {
 
   private func makeFix(
     coordinate: CLLocationCoordinate2D,
-    horizontalAccuracyMeters: Double
+    horizontalAccuracyMeters: Double,
+    timestamp: Date = Date()
   ) -> NavigationFix {
     NavigationFix(
       coordinate: coordinate,
@@ -875,7 +1079,7 @@ final class AnchorServiceTests: XCTestCase {
       courseOverGroundAccuracy: nil,
       speedOverGround: nil,
       speedOverGroundAccuracy: nil,
-      timestamp: Date()
+      timestamp: timestamp
     )
   }
 

@@ -58,24 +58,91 @@ final class AnchorService {
     )
   }
   
-  /// Returns the best available navigation fix for anchor operations.
-  /// Technical Design Choice: Enforces a strict 60-second Time-To-Live (TTL) freshness check on `lastKnownLocation`.
-  /// If `latestFix` is missing and `lastKnownLocation` is older than 60 seconds, it is rejected (returns `nil`)
-  /// to prevent anchoring at an obsolete location miles away.
+  // MARK: - Drop Fix Freshness
+
+  /// Maximum age (absolute, so future timestamps are rejected too) of a fix used to place the anchor.
+  /// Why 15 s: at 2-3 kn a vessel covers 60-90 m in 60 s, which can exceed the swing radius itself.
+  static let maxDropFixAge: TimeInterval = 15
+  /// Minimum real (monotonic) time between two pending-drop fixes before their cadence is compared.
+  /// Why: CoreLocation can deliver a buffered batch of old fixes within milliseconds; a live stream cannot.
+  static let minCadenceElapsed: TimeInterval = 1.0
+  /// Minimum measurement-time progress between two fixes; rejects duplicated fixes re-delivered as-is.
+  static let minCadenceTimestampDelta: TimeInterval = 0.5
+  /// Maximum gap between measurement-time progress and real elapsed time (delivery jitter tolerance).
+  static let maxCadenceDrift: TimeInterval = 1.5
+
+  private let now: @Sendable () -> Date
+  private let monotonicNow: @Sendable () -> ContinuousClock.Instant
+
+  /// First rejected fix of a pending drop, used as a reference to prove the GNSS stream is live.
+  private struct PendingFixBaseline {
+    let timestamp: Date
+    let receivedAt: ContinuousClock.Instant
+  }
+  private var pendingFixBaseline: PendingFixBaseline?
+
+  /// Returns `true` when the fix measurement time is within `maxDropFixAge` of the system clock.
+  private func isFresh(_ fix: NavigationFix) -> Bool {
+    abs(now().timeIntervalSince(fix.timestamp)) <= Self.maxDropFixAge
+  }
+
+  /// Returns the freshest available navigation fix for placing an anchor, or `nil` if none is fresh enough.
+  /// Technical Design Choice: Applies the `maxDropFixAge` check to `latestFix` too, not only to `lastKnownLocation`.
+  /// `latestFix` is cleared when the stream stops or is lost, but a silent GPS freeze (no `.lost` event) leaves it
+  /// untouched, and `processLocationFix` keeps feeding it with stale or cached CoreLocation fixes.
+  /// Candidates are filtered by freshness *before* picking the most recent one, so an aberrant future timestamp
+  /// cannot mask a valid fix. Pure on purpose (no logging): SwiftUI may read it on every refresh;
+  /// the caller (`drop`) logs the fallback to `.droppedPendingPosition`.
   var bestAvailableFix: NavigationFix? {
-    if let latest = latestFix {
-      return latest
+    [latestFix, positioningService.lastKnownLocation]
+      .compactMap { $0 }
+      .filter(isFresh)
+      .max { $0.timestamp < $1.timestamp }
+  }
+
+  /// Decides whether `fix` may resolve a `.droppedPendingPosition` anchor.
+  /// - Nominal path: the fix is fresh against the system clock.
+  /// - Otherwise it is either a cached/buffered CoreLocation fix or the system clock is off (e.g. manually set).
+  ///   A live GNSS stream is proven when two rejected fixes show measurement time advancing at the same pace
+  ///   as real monotonic time; buffered batches arrive almost at once, so they never pass this check.
+  ///   No timeout: with no live signal the drop stays pending rather than using a stale position.
+  private func canResolvePendingDrop(with fix: NavigationFix) -> Bool {
+    if isFresh(fix) {
+      pendingFixBaseline = nil
+      return true
     }
-    if let lastKnown = positioningService.lastKnownLocation {
-      let ageInSeconds = Date().timeIntervalSince(lastKnown.timestamp)
-      if ageInSeconds <= 60.0 {
-        Logger.anchor.info("⚓️ Utilizing fresh lastKnownLocation (age: \(ageInSeconds, privacy: .public)s <= 60s)")
-        return lastKnown
-      } else {
-        Logger.anchor.warning("⚓️ Rejecting lastKnownLocation due to TTL expiration: \(ageInSeconds, privacy: .public)s > 60s")
-      }
+
+    let currentInstant = monotonicNow()
+    let current = PendingFixBaseline(timestamp: fix.timestamp, receivedAt: currentInstant)
+    guard let baseline = pendingFixBaseline else {
+      pendingFixBaseline = current
+      Logger.anchor.warning("⚓️ Pending drop received a stale fix (timestamp offset: \(self.now().timeIntervalSince(fix.timestamp), privacy: .public)s). Waiting for a live fix.")
+      return false
     }
-    return nil
+
+    let elapsed = baseline.receivedAt.duration(to: currentInstant).totalSeconds
+    // Do not touch the baseline below 1 s: a > 1 Hz receiver would otherwise never accumulate enough elapsed time.
+    guard elapsed >= Self.minCadenceElapsed else { return false }
+
+    let timestampDelta = fix.timestamp.timeIntervalSince(baseline.timestamp)
+    if timestampDelta >= Self.minCadenceTimestampDelta,
+       abs(timestampDelta - elapsed) <= Self.maxCadenceDrift {
+      pendingFixBaseline = nil
+      Logger.anchor.warning("⚓️ Live GNSS stream confirmed while fixes look stale: the system clock is probably off by \(self.now().timeIntervalSince(fix.timestamp), privacy: .public)s.")
+      return true
+    }
+
+    // Timestamp jump after a stale batch, or a duplicated fix: restart the proof from this fix.
+    pendingFixBaseline = current
+    return false
+  }
+
+  /// Drops the cached position once the GPS stream is no longer running or has been lost, so the UI and
+  /// later drops never reuse data from a previous session (Nil Over Defaults).
+  private func discardLatestFix() {
+    latestFix = nil
+    gpsAccuracy = nil
+    pendingFixBaseline = nil
   }
   
   private var monitoringToken: (any BackgroundMonitoringToken)?
@@ -127,7 +194,9 @@ final class AnchorService {
     backgroundMonitoringService: BackgroundMonitoringService,
     alarmAudioService: (any AlarmAudioServiceProtocol)? = nil,
     stateStore: AnchorStateStoreProtocol,
-    degradedAlertDelay: Duration = .seconds(2)
+    degradedAlertDelay: Duration = .seconds(2),
+    now: @escaping @Sendable () -> Date = Date.init,
+    monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
   ) {
     self.positioningService = positioningService
     self.preferencesService = preferencesService
@@ -137,7 +206,9 @@ final class AnchorService {
     self.alarmAudioService = alarmAudioService ?? AlarmAudioService()
     self.stateStore = stateStore
     self.degradedAlertDelay = degradedAlertDelay
-    
+    self.now = now
+    self.monotonicNow = monotonicNow
+
     // Resume from persistent state
     let session = stateStore.loadSession()
     self.activeWatch = session.activeWatch
@@ -169,6 +240,9 @@ final class AnchorService {
     if status == .inactive {
       locationUpdateTask.task?.cancel()
       locationUpdateTask.task = nil
+      // The stream is really stopped: the cached fix would only get staler.
+      discardLatestFix()
+      notifyStateChange()
     }
   }
   
@@ -180,6 +254,8 @@ final class AnchorService {
     initialAccuracy: Measurement<UnitLength>? = nil
   ) {
     let fixToUse = (coordinate != nil) ? nil : bestAvailableFix
+    // A new pending wait must start its live-stream proof from scratch.
+    pendingFixBaseline = nil
     let resolvedCoordinate = coordinate ?? fixToUse?.coordinate
     let resolvedAccuracy = initialAccuracy ?? fixToUse?.horizontalAccuracy
     
@@ -193,7 +269,7 @@ final class AnchorService {
       self.activeWatch = AnchorWatch(coordinate: coord, radius: radius, initialAccuracy: resolvedAccuracy)
       self.status = .dropped
     } else {
-      Logger.anchor.warning("⚓️ No GPS fix available at drop time. Transitioning to pending position state (.droppedPendingPosition)")
+      Logger.anchor.warning("⚓️ No fresh GPS fix (<= \(Self.maxDropFixAge, privacy: .public)s) available at drop time. Transitioning to pending position state (.droppedPendingPosition)")
       self.activeWatch = AnchorWatch(coordinate: nil, radius: radius, initialAccuracy: nil)
       self.status = .droppedPendingPosition
     }
@@ -303,17 +379,20 @@ final class AnchorService {
     resetDegradedState()
     persistState()
     self.currentDistance = nil
-    
+    self.pendingFixBaseline = nil
+
     alarmAudioService.stopSiren()
     notificationService.clearAllNotifications()
     monitoringToken?.invalidate()
     monitoringToken = nil
-    
+
     if setupLocationToken != nil {
       ensureListeningToGPS()
     } else {
       locationUpdateTask.task?.cancel()
       locationUpdateTask.task = nil
+      // Only when the stream really stops: otherwise the setup UI would lose its live fix for ~1 s.
+      discardLatestFix()
     }
     
     notifyStateChange()
@@ -404,14 +483,22 @@ final class AnchorService {
         case .degraded(let fix):
           self?.handleDegradedLocationFix(fix)
         case .lost:
-          if self?.status == .armed {
-            self?.triggerAlarm(reason: .gpsSignalLost)
-          }
+          self?.handleLostFix()
         }
       }
     }
   }
   
+  /// GPS stream lost: forget the last position so it can neither be shown nor reused to place an anchor.
+  private func handleLostFix() {
+    discardLatestFix()
+    if status == .armed {
+      triggerAlarm(reason: .gpsSignalLost)
+    } else {
+      notifyStateChange()
+    }
+  }
+
   /// Handles temporary GPS accuracy degradation during anchor watch.
   /// Technical Design Choice: Suspends alarm evaluation and debounces via `degradedAlertDelay` (2s default)
   /// to prevent false alarms and notification flapping on transient GPS accuracy fluctuations.
@@ -507,7 +594,8 @@ final class AnchorService {
     self.gpsAccuracy = fix.horizontalAccuracy
     
     // Technical Design Choice: Auto-fulfill pending position drop on first incoming GPS fix
-    if status == .droppedPendingPosition, let watch = activeWatch {
+    // Stale or buffered fixes still feed `latestFix` (no silent filtering), but must never place the anchor.
+    if status == .droppedPendingPosition, let watch = activeWatch, canResolvePendingDrop(with: fix) {
       let accuracyMeters = fix.horizontalAccuracy.converted(to: .meters).value
       Logger.anchor.info("⚓️ Acquired first GPS fix for pending anchor drop at (\(fix.coordinate.latitude, privacy: .public), \(fix.coordinate.longitude, privacy: .public)) with accuracy \(accuracyMeters, privacy: .public)m")
       
@@ -695,5 +783,12 @@ final class AnchorService {
     }
     self.currentDistance = Measurement(value: 165, unit: .meters)
     triggerAlarm(reason: .debugSimulation)
+  }
+}
+
+private extension Duration {
+  /// Seconds as a `TimeInterval`, to compare monotonic elapsed time with `Date` differences.
+  var totalSeconds: TimeInterval {
+    TimeInterval(components.seconds) + TimeInterval(components.attoseconds) / 1e18
   }
 }
