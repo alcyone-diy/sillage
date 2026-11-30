@@ -73,15 +73,20 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
   private let staleThreshold: Duration
   private let watchdogTickInterval: Duration
 
-  /// Monotonic instant of the last *fresh* fix. A fix replayed from the CoreLocation cache never updates it,
-  /// so it can never act as a heartbeat.
-  @ObservationIgnored private var lastFreshFixInstant: C.Instant?
-  @ObservationIgnored private var lastFreshFix: NavigationFix?
-  /// When the stream was first seen unfiltered. Silence is measured from `max(lastFreshFixInstant, unfilteredSince)`
+  /// The last *fresh* fix with its monotonic reception instant. A fix replayed from the CoreLocation cache never
+  /// replaces it, so it can never act as a heartbeat. One optional for the three values on purpose: they share a
+  /// lifecycle and must be written and cleared together, which a single optional guarantees by construction.
+  private struct FreshFix {
+    let fix: NavigationFix
+    let instant: C.Instant
+    /// Reset by every fresh fix: the vessel has already been declared stopped for this fix.
+    var isStationaryApplied = false
+  }
+  @ObservationIgnored private var lastFreshFix: FreshFix?
+  /// When the stream was first seen unfiltered. Silence is measured from `max(lastFreshFix.instant, unfilteredSince)`
   /// so that starting a route on a motionless boat (no fix for minutes under a distance filter) leaves CoreLocation
   /// a full `staleThreshold` to prove it is alive before being declared stale.
   @ObservationIgnored private var unfilteredSince: C.Instant?
-  @ObservationIgnored private var isStationaryApplied = false
   
   init(
     positioningService: PositioningService,
@@ -182,9 +187,7 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
     }
 
     self.gpsState = reportedState
-    lastFreshFixInstant = clock.now
-    lastFreshFix = fix
-    isStationaryApplied = false
+    lastFreshFix = FreshFix(fix: fix, instant: clock.now)
     trackFilterState()
 
     // 1. Movement Hysteresis
@@ -280,7 +283,6 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
   private func handleOutdatedFix(_ fix: NavigationFix) {
     Logger.navigation.warning("Outdated fix received (cached by CoreLocation). Flagging GPS as stale.")
     cancelWatchdog()
-    lastFreshFixInstant = nil
     lastFreshFix = nil
     unfilteredSince = nil
     self.gpsState = .stale
@@ -341,10 +343,11 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
   private func evaluateWatchdog() -> C.Instant? {
     // `.lost` is the more severe state and is never overwritten; a stale or lost stream needs no more ticks
     // (the next fresh fix restarts the loop).
-    guard gpsState == .active || gpsState == .degraded, let lastFresh = lastFreshFixInstant else {
+    guard gpsState == .active || gpsState == .degraded, let freshFix = lastFreshFix else {
       watchdogTask = nil
       return nil
     }
+    let lastFresh = freshFix.instant
 
     trackFilterState()
     let now = clock.now
@@ -353,7 +356,7 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
     if let since = unfilteredSince {
       let deadline = max(lastFresh, since).advanced(by: staleThreshold)
       if now >= deadline {
-        markStale()
+        markStale(lastFix: freshFix.fix)
         watchdogTask = nil
         return nil
       }
@@ -361,10 +364,10 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
     }
 
     var wake = now.advanced(by: watchdogTickInterval)
-    if !isStationaryApplied {
-      let stationaryDeadline = lastFresh.advanced(by: stationaryTimeout())
+    if !freshFix.isStationaryApplied {
+      let stationaryDeadline = lastFresh.advanced(by: stationaryTimeout(for: freshFix.fix))
       if now >= stationaryDeadline {
-        applyStationary()
+        applyStationary(lastFix: freshFix.fix)
       } else {
         wake = min(wake, stationaryDeadline)
       }
@@ -374,8 +377,8 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
   }
 
   /// Delay without a fix after which the vessel is considered stopped (SOG dropped), adapted to the distance filter.
-  private func stationaryTimeout() -> Duration {
-    guard let speed = lastFreshFix?.speedOverGround else { return .seconds(10) }
+  private func stationaryTimeout(for fix: NavigationFix) -> Duration {
+    guard let speed = fix.speedOverGround else { return .seconds(10) }
     let sogMPS = speed.converted(to: .metersPerSecond).value
     switch positioningService.currentDistanceFilter {
     case .distance(let filter):
@@ -421,7 +424,7 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
     Logger.navigation.info("GPS Signal lost. Nullifying telemetry and forcing vessel to stopped state.")
     // Why: a pending watchdog evaluation must not re-emit a state carrying a frozen position after `.lost`.
     cancelWatchdog()
-    lastFreshFixInstant = nil
+    lastFreshFix = nil
     unfilteredSince = nil
     self.speedOverGround = nil
     self.courseState = .stopped
@@ -441,10 +444,9 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
     self.lastUpdateTime = clock.now
   }
 
-  private func applyStationary() {
-    guard let fix = lastFreshFix else { return }
+  private func applyStationary(lastFix fix: NavigationFix) {
     Logger.navigation.info("Stationary timeout triggered. Forcing vessel to stopped state.")
-    isStationaryApplied = true
+    lastFreshFix?.isStationaryApplied = true
     self.speedOverGround = nil
     self.courseState = .stopped
     
@@ -464,10 +466,9 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
   }
 
   /// Fresh-fix silence on an unfiltered stream: the position and speed are frozen, never to be shown as live.
-  private func markStale() {
-    // Why `lastFreshFix` and not `self.state`: the UI throttle may have swallowed the latest fix, so the published
+  private func markStale(lastFix fix: NavigationFix) {
+    // Why the last fresh fix and not `self.state`: the UI throttle may have swallowed the latest fix, so the published
     // state can lag behind the real last measurement (position, accuracy and sensor time).
-    guard let fix = lastFreshFix else { return }
     Logger.navigation.warning("GPS stream silent for too long on an unfiltered stream. Flagging GPS as stale.")
     self.gpsState = .stale
     self.speedOverGround = nil
