@@ -37,7 +37,7 @@ private final class AnchorViewModelMockPositioningService: PositioningService {
   }
 
   var lastKnownLocation: NavigationFix?
-  var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 10, unit: .meters)
+  var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 10, unit: .meters))
 
   init() {}
 
@@ -60,7 +60,7 @@ private final class AnchorViewModelMockPositioningService: PositioningService {
     return token
   }
 
-  func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+  func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
   func removeDistanceFilter(for identifier: String) {}
 
   func requestBackgroundLocation() -> any BackgroundLocationToken {

@@ -49,7 +49,7 @@ final class VesselKinematicsService: PositioningService {
     positioningService.currentAuthorizationStatus
   }
 
-  var currentDistanceFilter: Measurement<UnitLength> {
+  var currentDistanceFilter: PositioningDistanceFilter {
     positioningService.currentDistanceFilter
   }
 
@@ -239,8 +239,8 @@ final class VesselKinematicsService: PositioningService {
     positioningService.requestBackgroundLocation()
   }
 
-  func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {
-    positioningService.requestDistanceFilter(distance, for: identifier)
+  func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {
+    positioningService.requestDistanceFilter(filter, for: identifier)
   }
 
   func removeDistanceFilter(for identifier: String) {

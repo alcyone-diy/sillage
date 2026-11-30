@@ -80,7 +80,7 @@ private nonisolated final class MockNotificationAuthorizationProvider: Notificat
 @MainActor
 private final class PermissionTestMockPositioningService: PositioningService {
   var currentAuthorizationStatus: CLAuthorizationStatus = .authorizedAlways
-  var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 10, unit: .meters)
+  var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 10, unit: .meters))
   var lastKnownLocation: NavigationFix?
 
   var locationUpdates: AsyncStream<PositioningState> {
@@ -96,7 +96,7 @@ private final class PermissionTestMockPositioningService: PositioningService {
     final class Token: LocationUpdateToken { func invalidate() {} }
     return Token()
   }
-  func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+  func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
   func removeDistanceFilter(for identifier: String) {}
   func requestBackgroundLocation() -> any BackgroundLocationToken {
     final class Token: BackgroundLocationToken { func invalidate() {} }

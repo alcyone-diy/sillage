@@ -229,8 +229,15 @@ final class InstrumentDampingService<C: Clock & Sendable> where C.Duration == Du
     let timeoutSeconds: Double
     if let speed = speedOverGround {
       let sogMPS = speed.converted(to: .metersPerSecond).value
-      let filterMeters = positioningService.currentDistanceFilter.converted(to: .meters).value
-      timeoutSeconds = min(max((filterMeters / max(sogMPS, 0.1)) * 1.5, 4.0), 20.0)
+      switch positioningService.currentDistanceFilter {
+      case .distance(let filter):
+        let filterMeters = filter.converted(to: .meters).value
+        timeoutSeconds = min(max((filterMeters / max(sogMPS, 0.1)) * 1.5, 4.0), 20.0)
+      case .unfiltered:
+        // Without a distance filter fixes keep flowing even when stationary, so no filter-derived delay applies:
+        // use the floor so a stalled stream is detected as quickly as the finest filtered case.
+        timeoutSeconds = 4.0
+      }
     } else {
       timeoutSeconds = 10.0
     }

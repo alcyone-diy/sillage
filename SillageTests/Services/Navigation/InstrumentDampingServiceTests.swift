@@ -32,6 +32,12 @@ final class MockClock: Clock, @unchecked Sendable {
   }
   
   var minimumResolution: Duration { .zero }
+
+  /// Number of tasks currently suspended in `sleep`; lets tests wait until a timer is registered before advancing time.
+  var sleeperCount: Int {
+    lock.lock(); defer { lock.unlock() }
+    return sleepers.count
+  }
   
   func sleep(until deadline: Instant, tolerance: Duration?) async throws {
     if now >= deadline { return }
@@ -90,7 +96,7 @@ struct InstrumentDampingServiceTests {
   private final class MockPositioningService: PositioningService, @unchecked Sendable {
     var currentAuthorizationStatus: CLAuthorizationStatus = .authorizedWhenInUse
     var authorizationStatusStream: AsyncStream<CLAuthorizationStatus> { AsyncStream { _ in } }
-    var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 5.0, unit: .meters)
+    var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 5.0, unit: .meters))
     
     let continuation: AsyncStream<PositioningState>.Continuation
     let locationUpdates: AsyncStream<PositioningState>
@@ -122,7 +128,7 @@ struct InstrumentDampingServiceTests {
       }
     }
     func requestBackgroundLocation() -> any BackgroundLocationToken { MockBackgroundToken() }
-    func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
     func removeDistanceFilter(for identifier: String) {}
   }
 
@@ -302,6 +308,46 @@ struct InstrumentDampingServiceTests {
     
     service.stop()
   }
+  @Test("Stationary timeout floors at 4 s when no distance filter is active")
+  @MainActor
+  func testStationaryTimeoutWithNoDistanceFilter() async throws {
+    let mockPositioning = MockPositioningService()
+    // Unfiltered stream (anchor armed): no filter-derived delay exists, the 4 s floor must apply.
+    mockPositioning.currentDistanceFilter = .unfiltered
+    let mockClock = MockClock()
+    let service = InstrumentDampingService(positioningService: mockPositioning, clock: mockClock)
+    service.start()
+
+    let fix = NavigationFix(
+      coordinate: CLLocationCoordinate2D(latitude: 45, longitude: 45),
+      horizontalAccuracy: Measurement(value: 5, unit: .meters),
+      courseOverGround: Measurement(value: 0.0, unit: .degrees),
+      courseOverGroundAccuracy: nil,
+      speedOverGround: Measurement(value: 2.0, unit: .knots),
+      speedOverGroundAccuracy: nil,
+      timestamp: Date.now
+    )
+    mockPositioning.continuation.yield(.active(fix))
+    try await waitFor { service.state?.courseState == .active }
+    // The stationary timer registers its deadline from the clock at that moment: wait for it before moving time.
+    try await waitFor { mockClock.sleeperCount == 1 }
+
+    // Just before the floor: still active.
+    mockClock.advance(by: .seconds(3.9))
+    do {
+      try await waitFor(timeout: .milliseconds(50)) { service.state?.courseState == .stopped }
+    } catch {
+      // Expected: not stopped yet.
+    }
+    #expect(service.state?.courseState == .active)
+
+    // Past the floor: stopped.
+    mockClock.advance(by: .seconds(0.2))
+    try await waitFor { service.state?.courseState == .stopped }
+
+    service.stop()
+  }
+
   @Test("Throttling preserves CPU and Battery")
   @MainActor
   func testThrottling_PreservesCPU_And_Battery() async throws {

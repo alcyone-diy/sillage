@@ -12,6 +12,9 @@ import Foundation
 
 @MainActor
 public protocol BackgroundMonitoringToken: AnyObject {
+    /// Replaces the distance filter requested by this session, e.g. when an anchor watch becomes armed.
+    /// Has no effect once the session is invalidated.
+    func update(distanceFilter: PositioningDistanceFilter)
     /// Stops the session: releases background GPS and removes distance filters.
     func invalidate()
 }
@@ -21,6 +24,6 @@ public protocol BackgroundMonitoringService {
     /// Starts a monitoring session with a distance filter.
     func startMonitoring(
         ownerIdentifier: String,
-        distanceFilter: Measurement<UnitLength>
+        distanceFilter: PositioningDistanceFilter
     ) -> any BackgroundMonitoringToken
 }

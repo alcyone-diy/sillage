@@ -27,7 +27,7 @@ struct TrackServiceTests {
   @MainActor
   class MockPositioningService: PositioningService, Sendable {
     let (locationUpdates, locationContinuation) = AsyncStream.makeStream(of: PositioningState.self)
-    var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 5, unit: .meters)
+    var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 5, unit: .meters))
     let (authorizationStatusStream, authContinuation) = AsyncStream.makeStream(of: CLAuthorizationStatus.self)
     
     var currentAuthorizationStatus: CLAuthorizationStatus = .notDetermined
@@ -44,7 +44,7 @@ struct TrackServiceTests {
       return MockBackgroundLocationToken()
     }
     
-    func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
     func removeDistanceFilter(for identifier: String) {}
     
     func emit(fix: NavigationFix) {

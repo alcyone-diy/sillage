@@ -28,7 +28,7 @@ final class DefaultBackgroundMonitoringService: BackgroundMonitoringService {
 
   func startMonitoring(
     ownerIdentifier: String,
-    distanceFilter: Measurement<UnitLength>
+    distanceFilter: PositioningDistanceFilter
   ) -> any BackgroundMonitoringToken {
     let tokenID = UUID()
     let bgToken = positioningService.requestBackgroundLocation()
@@ -41,12 +41,23 @@ final class DefaultBackgroundMonitoringService: BackgroundMonitoringService {
       locationUpdateToken: updateToken
     )
     
-    return MonitoringToken(id: tokenID) { @Sendable [weak self] id in
-      guard let self = self else { return }
-      Task { @MainActor in
-        self.invalidateToken(id: id)
+    return MonitoringToken(
+      id: tokenID,
+      onUpdate: { [weak self] id, filter in
+        self?.updateFilter(id: id, filter: filter)
+      },
+      onDeinit: { @Sendable [weak self] id in
+        guard let self = self else { return }
+        Task { @MainActor in
+          self.invalidateToken(id: id)
+        }
       }
-    }
+    )
+  }
+
+  private func updateFilter(id: UUID, filter: PositioningDistanceFilter) {
+    guard let session = activeSessions[id] else { return }
+    positioningService.requestDistanceFilter(filter, for: session.ownerIdentifier)
   }
 
   private func invalidateToken(id: UUID) {
@@ -61,12 +72,23 @@ final class DefaultBackgroundMonitoringService: BackgroundMonitoringService {
 @MainActor
 private final class MonitoringToken: BackgroundMonitoringToken {
   private let id: UUID
+  private let onUpdate: @MainActor (UUID, PositioningDistanceFilter) -> Void
   private let onDeinit: @Sendable (UUID) -> Void
   private var isInvalidated = false
 
-  init(id: UUID, onDeinit: @escaping @Sendable (UUID) -> Void) {
+  init(
+    id: UUID,
+    onUpdate: @escaping @MainActor (UUID, PositioningDistanceFilter) -> Void,
+    onDeinit: @escaping @Sendable (UUID) -> Void
+  ) {
     self.id = id
+    self.onUpdate = onUpdate
     self.onDeinit = onDeinit
+  }
+
+  func update(distanceFilter: PositioningDistanceFilter) {
+    guard !isInvalidated else { return }
+    onUpdate(id, distanceFilter)
   }
 
   func invalidate() {

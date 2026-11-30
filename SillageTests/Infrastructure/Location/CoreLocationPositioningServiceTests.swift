@@ -188,18 +188,48 @@ struct CoreLocationPositioningServiceTests {
     #expect(service.lastKnownLocation == followUpFix)
   }
 
-  @Test("System didFailWithError emits .lost to subscribers")
-  func testDelegateDidFailWithErrorEmitsLost() async {
+  @Test("Terminal didFailWithError (.denied) emits .lost immediately")
+  func testDelegateDidFailWithDeniedEmitsLost() async {
     let service = CoreLocationPositioningService(initialAccuracyMode: .best)
     var iterator = service.locationUpdates.makeAsyncIterator()
 
-    service.locationManager(CLLocationManager(), didFailWithError: CLError(.locationUnknown))
+    service.locationManager(CLLocationManager(), didFailWithError: CLError(.denied))
 
     guard case .lost(let error) = await iterator.next() else {
-      Issue.record("Expected .lost state when didFailWithError is called")
+      Issue.record("Expected .lost state when a terminal error is reported")
       return
     }
-    #expect((error as? CLError)?.code == .locationUnknown)
+    #expect((error as? CLError)?.code == .denied)
+  }
+
+  @Test("Transient and unrelated didFailWithError errors never emit .lost")
+  func testTransientAndUnrelatedErrorsDoNotEmitLost() async {
+    let service = CoreLocationPositioningService(initialAccuracyMode: .best)
+    var iterator = service.locationUpdates.makeAsyncIterator()
+
+    // locationUnknown/network are transient; headingFailure and region monitoring are not about the position fix.
+    for code in [CLError.Code.locationUnknown, .network, .headingFailure, .regionMonitoringFailure, .regionMonitoringDenied] {
+      service.locationManager(CLLocationManager(), didFailWithError: CLError(code))
+    }
+
+    // The next stream event must be the following valid fix, proving no .lost was emitted in between.
+    let fix = makeLocation(horizontalAccuracy: 5.0)
+    service.processLocation(fix)
+    guard case .active = await iterator.next() else {
+      Issue.record("Expected .active fix with no intervening .lost state")
+      return
+    }
+  }
+
+  @Test("Failure disposition table")
+  func testFailureDisposition() {
+    typealias Service = CoreLocationPositioningService
+    #expect(Service.disposition(for: CLError(.locationUnknown)) == .transient)
+    #expect(Service.disposition(for: CLError(.network)) == .transient)
+    #expect(Service.disposition(for: CLError(.denied)) == .terminal)
+    #expect(Service.disposition(for: CLError(.headingFailure)) == .unrelated)
+    #expect(Service.disposition(for: CLError(.regionMonitoringSetupDelayed)) == .unrelated)
+    #expect(Service.disposition(for: NSError(domain: "other", code: 1)) == .unrelated)
   }
 
   @Test("Delegate didUpdateLocations funnels chronological fixes through single CLLocationManager stream")
@@ -261,26 +291,47 @@ struct CoreLocationPositioningServiceTests {
   func testDistanceFilterAndDesiredAccuracy() {
     let service = CoreLocationPositioningService(initialAccuracyMode: .bestForNavigation)
     #expect(service.desiredAccuracy == kCLLocationAccuracyBestForNavigation)
-    #expect(service.currentDistanceFilter == Measurement(value: 10.0, unit: .meters))
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 10.0, unit: .meters)))
 
     service.setDesiredAccuracy(.hundredMeters)
     #expect(service.desiredAccuracy == kCLLocationAccuracyHundredMeters)
 
     // Invalid <= 0m filter is ignored
     service.requestDistanceFilter(Measurement(value: 0, unit: .meters), for: "Invalid")
-    #expect(service.currentDistanceFilter == Measurement(value: 10.0, unit: .meters))
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 10.0, unit: .meters)))
 
     service.requestDistanceFilter(Measurement(value: 5.0, unit: .meters), for: "TrackRecording")
-    #expect(service.currentDistanceFilter == Measurement(value: 5.0, unit: .meters))
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 5.0, unit: .meters)))
 
     service.requestDistanceFilter(Measurement(value: 1.0, unit: .meters), for: "AnchorWatch")
-    #expect(service.currentDistanceFilter == Measurement(value: 1.0, unit: .meters))
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 1.0, unit: .meters)))
 
     service.removeDistanceFilter(for: "AnchorWatch")
-    #expect(service.currentDistanceFilter == Measurement(value: 5.0, unit: .meters))
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 5.0, unit: .meters)))
 
     service.removeDistanceFilter(for: "TrackRecording")
-    #expect(service.currentDistanceFilter == Measurement(value: 10.0, unit: .meters))
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 10.0, unit: .meters)))
+  }
+
+  @Test("An explicit .unfiltered request wins over positive filters, maps to kCLDistanceFilterNone and is released")
+  func testUnfilteredDistanceFilterArbitration() {
+    let service = CoreLocationPositioningService(initialAccuracyMode: .best)
+
+    service.requestDistanceFilter(Measurement(value: 5.0, unit: .meters), for: "TrackRecording")
+    service.requestDistanceFilter(.unfiltered, for: "AnchorWatch")
+    #expect(service.currentDistanceFilter == .unfiltered)
+
+    // A second owner asking for a finite filter does not override the unfiltered stream.
+    service.requestDistanceFilter(Measurement(value: 1.0, unit: .meters), for: "Other")
+    #expect(service.currentDistanceFilter == .unfiltered)
+
+    // Releasing the anchor restores the finest remaining positive filter.
+    service.removeDistanceFilter(for: "AnchorWatch")
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 1.0, unit: .meters)))
+
+    service.removeDistanceFilter(for: "Other")
+    service.removeDistanceFilter(for: "TrackRecording")
+    #expect(service.currentDistanceFilter == .distance(Measurement(value: 10.0, unit: .meters)))
   }
 
   // MARK: - Helpers

@@ -53,7 +53,7 @@ struct ActiveTrackViewModelTests {
       !locationContinuations.isEmpty
     }
 
-    var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 5, unit: .meters)
+    var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 5, unit: .meters))
     let (authorizationStatusStream, authContinuation) = AsyncStream.makeStream(of: CLAuthorizationStatus.self)
     
     var currentAuthorizationStatus: CLAuthorizationStatus = .authorizedAlways
@@ -75,7 +75,7 @@ struct ActiveTrackViewModelTests {
       return MockLocationUpdateToken {}
     }
     
-    func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
     func removeDistanceFilter(for identifier: String) {}
     
     func requestBackgroundLocation() -> any BackgroundLocationToken {

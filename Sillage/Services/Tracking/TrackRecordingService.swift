@@ -137,9 +137,10 @@ public final class TrackRecordingService {
     self.backgroundLocationToken = service.requestBackgroundLocation()
     self.locationUpdateToken = service.requestLocationUpdates()
     
-    // We request kCLDistanceFilterNone (0 meters) temporarily so that CoreLocation 
-    // delivers an active fix immediately even if the vessel is stationary.
-    service.requestDistanceFilter(Measurement(value: 0, unit: .meters), for: "TrackRecording")
+    // Request no distance filter only while acquiring the first fix, so CoreLocation delivers it immediately
+    // even if the vessel is stationary. It is relaxed to 5 m once the first point is accepted
+    // (see `processLocationUpdate`). Spatial/temporal anti-jitter filtering before persistence is done by `TrackFilters`.
+    service.requestDistanceFilter(.unfiltered, for: "TrackRecording")
     
     startFlushTimer()
     

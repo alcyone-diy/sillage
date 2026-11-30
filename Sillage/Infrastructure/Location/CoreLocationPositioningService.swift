@@ -40,8 +40,12 @@ class CoreLocationPositioningService: NSObject, PositioningService, CLLocationMa
     locationManager.authorizationStatus
   }
 
-  var currentDistanceFilter: Measurement<UnitLength> {
-    Measurement(value: locationManager.distanceFilter, unit: .meters)
+  var currentDistanceFilter: PositioningDistanceFilter {
+    // Apple encodes "no filter" as -1.0; it is mapped to a dedicated case so the sentinel never leaks.
+    if locationManager.distanceFilter == kCLDistanceFilterNone {
+      return .unfiltered
+    }
+    return .distance(Measurement(value: locationManager.distanceFilter, unit: .meters))
   }
 
   /// Exposed for unit testing verification of the underlying CLLocationManager configuration.
@@ -124,7 +128,7 @@ class CoreLocationPositioningService: NSObject, PositioningService, CLLocationMa
   // Guarded by an unfair lock rather than @MainActor isolation so nonisolated deinit can cancel deterministically.
   private let funnelTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private var isUpdatingLocations = false
-  private var requestedFilters: [String: Double] = [:]
+  private var requestedFilters: [String: PositioningDistanceFilter] = [:]
 
   // MARK: - Pauses Location Updates Automatically (Debug)
 
@@ -315,13 +319,16 @@ class CoreLocationPositioningService: NSObject, PositioningService, CLLocationMa
     locationManager.pausesLocationUpdatesAutomatically = needsBackground ? false : pausesLocationUpdatesAutomatically
   }
   
-  func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {
-    let meters = distance.converted(to: .meters).value
-    guard distance > PositioningConfig.zeroDistance, meters.isFinite else {
-      Logger.telemetry.warning("Invalid distance filter requested by \(identifier, privacy: .public): \(meters, privacy: .public)m. Must be > 0.")
-      return
+  func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {
+    if case .distance(let distance) = filter {
+      let meters = distance.converted(to: .meters).value
+      // A zero or negative distance is never a valid request: "no filter" must be asked explicitly with `.unfiltered`.
+      guard distance > PositioningConfig.zeroDistance, meters.isFinite else {
+        Logger.telemetry.warning("Invalid distance filter requested by \(identifier, privacy: .public): \(meters, privacy: .public)m. Must be > 0 (use .unfiltered for no filter).")
+        return
+      }
     }
-    requestedFilters[identifier] = meters
+    requestedFilters[identifier] = filter
     recalculateDistanceFilter()
   }
   
@@ -331,19 +338,30 @@ class CoreLocationPositioningService: NSObject, PositioningService, CLLocationMa
   }
   
   private func recalculateDistanceFilter() {
-    let fallbackFilter = PositioningConfig.defaultDistanceFilter
-    
-    var minFilter = fallbackFilter
+    // The finest requested filter wins (`.unfiltered` beats any distance); standby default when nobody asks.
+    var finest = PositioningDistanceFilter.distance(Measurement(value: PositioningConfig.defaultDistanceFilter, unit: .meters))
     var commandingService = "Default (Standby)"
-    
-    if let minEntry = requestedFilters.min(by: { $0.value < $1.value }) {
-      minFilter = minEntry.value
-      commandingService = minEntry.key
+    var hasRequest = false
+
+    for (owner, filter) in requestedFilters {
+      if !hasRequest || filter.isFiner(than: finest) {
+        finest = filter
+        commandingService = owner
+        hasRequest = true
+      }
     }
-    
-    if locationManager.distanceFilter != minFilter {
-      locationManager.distanceFilter = minFilter
-      Logger.telemetry.info("Distance filter updated to \(minFilter, privacy: .public)m by \(commandingService, privacy: .public).")
+
+    let clDistance: CLLocationDistance
+    switch finest {
+    case .unfiltered:
+      clDistance = kCLDistanceFilterNone
+    case .distance(let distance):
+      clDistance = distance.converted(to: .meters).value
+    }
+
+    if locationManager.distanceFilter != clDistance {
+      locationManager.distanceFilter = clDistance
+      Logger.telemetry.info("Distance filter updated to \(String(describing: finest), privacy: .public) by \(commandingService, privacy: .public).")
     }
   }
   
@@ -466,10 +484,51 @@ class CoreLocationPositioningService: NSObject, PositioningService, CLLocationMa
   }
 
   nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-    Logger.telemetry.error("CoreLocationPositioningService failed with error: \(error.localizedDescription, privacy: .public)")
-    Task { @MainActor [weak self] in
-      guard let self = self else { return }
-      self.yieldLocationState(.lost(error))
+    // Only terminal failures are reported as `.lost`. A transient `kCLErrorLocationUnknown` must be ignored
+    // (Apple: CoreLocation keeps trying), otherwise an armed anchor raises a false alarm and a track segment
+    // is closed. Real GNSS silence is detected by the anchor's own freshness watchdog instead.
+    switch Self.disposition(for: error) {
+    case .transient:
+      Logger.telemetry.info("CoreLocationPositioningService ignored transient error: \(error.localizedDescription, privacy: .public)")
+    case .unrelated:
+      if error is CLError {
+        Logger.telemetry.info("CoreLocationPositioningService ignored error unrelated to the position fix: \(error.localizedDescription, privacy: .public)")
+      } else {
+        // Not a CoreLocation error: unexpected source, keep it visible instead of burying it at info level.
+        Logger.telemetry.warning("CoreLocationPositioningService ignored an unexpected non-CoreLocation error: \(error.localizedDescription, privacy: .public)")
+      }
+    case .terminal:
+      Logger.telemetry.error("CoreLocationPositioningService failed with terminal error: \(error.localizedDescription, privacy: .public)")
+      Task { @MainActor [weak self] in
+        guard let self = self else { return }
+        self.yieldLocationState(.lost(error))
+      }
+    }
+  }
+
+  /// How a CoreLocation failure must be handled by the positioning stream.
+  enum FailureDisposition: Sendable, Equatable {
+    /// CoreLocation keeps trying (no fix right now, or A-GPS assistance unreachable offshore).
+    case transient
+    /// Concerns heading, region monitoring or ranging, not the position fix.
+    case unrelated
+    /// Location can no longer be delivered until the user or the system intervenes.
+    case terminal
+  }
+
+  /// Classifies a `didFailWithError` payload. Internal for deterministic unit testing.
+  nonisolated static func disposition(for error: Error) -> FailureDisposition {
+    guard let clError = error as? CLError else {
+      // Unknown failure source: do not raise `.lost` (a silent stream is still caught by consumers' watchdogs).
+      return .unrelated
+    }
+    switch clError.code {
+    case .locationUnknown, .network:
+      return .transient
+    case .denied, .promptDeclined:
+      return .terminal
+    default:
+      return .unrelated
     }
   }
 }

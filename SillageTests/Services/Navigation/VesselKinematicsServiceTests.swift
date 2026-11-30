@@ -19,7 +19,7 @@ struct VesselKinematicsServiceTests {
   private final class MockPositioningService: PositioningService, @unchecked Sendable {
     var currentAuthorizationStatus: CLAuthorizationStatus = .authorizedWhenInUse
     var authorizationStatusStream: AsyncStream<CLAuthorizationStatus> { AsyncStream { _ in } }
-    var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 5.0, unit: .meters)
+    var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 5.0, unit: .meters))
 
     let continuation: AsyncStream<PositioningState>.Continuation
     let locationUpdates: AsyncStream<PositioningState>
@@ -56,7 +56,7 @@ struct VesselKinematicsServiceTests {
       }
     }
     func requestBackgroundLocation() -> any BackgroundLocationToken { MockBackgroundToken() }
-    func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
     func removeDistanceFilter(for identifier: String) {}
   }
 

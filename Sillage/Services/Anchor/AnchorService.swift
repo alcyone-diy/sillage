@@ -34,6 +34,8 @@ final class AnchorService {
   private(set) var triggerReason: AnchorTriggerReason?
   private(set) var isMuted: Bool = false
   private(set) var isSensorDegraded: Bool = false
+  /// `true` while an armed watch has not received a fresh fix for `signalUncertainAfter`, before the silence alarm.
+  private(set) var isSignalUncertain: Bool = false
   private var degradedPhase: DegradedPhase = .none
   
   var defaultRadius: Measurement<UnitLength> {
@@ -54,7 +56,8 @@ final class AnchorService {
       latestFix: latestFix,
       gpsAccuracy: gpsAccuracy,
       isMuted: isMuted,
-      isSensorDegraded: isSensorDegraded
+      isSensorDegraded: isSensorDegraded,
+      isSignalUncertain: isSignalUncertain
     )
   }
   
@@ -156,6 +159,25 @@ final class AnchorService {
   private var locationUpdateTask = TaskCancellable()
   private var degradedAlertTask: Task<Void, Never>?
   private let degradedAlertDelay: Duration
+
+  // MARK: - GNSS Silence Watchdog
+
+  /// Silence after which an armed watch raises `.gpsSignalLost`.
+  /// Why a watchdog: CoreLocation can stop delivering fixes without ever calling `didFailWithError`, and transient
+  /// errors (`kCLErrorLocationUnknown`) are deliberately ignored by the positioning service. Without this timer a
+  /// real GPS blackout at anchor would be silent. Kept independent from track recording, which must not split a
+  /// segment on a brief loss.
+  nonisolated static let defaultSignalSilenceTimeout: Duration = .seconds(60)
+  /// Silence after which the UI shows an "awaiting fix" hint (no siren) ahead of the alarm.
+  nonisolated static let defaultSignalUncertainAfter: Duration = .seconds(10)
+
+  private let signalSilenceTimeout: Duration
+  private let signalUncertainAfter: Duration
+  private let clock: any Clock<Duration>
+  private let signalWatchdogTask = TaskCancellable()
+  /// Latest fix measurement time seen since arming. Lets the watchdog recognise a live stream when the system clock is
+  /// off (see `registerFixForSignalWatchdog`). Reset whenever the watchdog stops or the watch is armed.
+  private var lastWatchdogFixTimestamp: Date?
   
   // MARK: - State Stream
   
@@ -195,6 +217,9 @@ final class AnchorService {
     alarmAudioService: (any AlarmAudioServiceProtocol)? = nil,
     stateStore: AnchorStateStoreProtocol,
     degradedAlertDelay: Duration = .seconds(2),
+    signalSilenceTimeout: Duration = AnchorService.defaultSignalSilenceTimeout,
+    signalUncertainAfter: Duration = AnchorService.defaultSignalUncertainAfter,
+    clock: any Clock<Duration> = ContinuousClock(),
     now: @escaping @Sendable () -> Date = Date.init,
     monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
   ) {
@@ -206,6 +231,9 @@ final class AnchorService {
     self.alarmAudioService = alarmAudioService ?? AlarmAudioService()
     self.stateStore = stateStore
     self.degradedAlertDelay = degradedAlertDelay
+    self.signalSilenceTimeout = signalSilenceTimeout
+    self.signalUncertainAfter = signalUncertainAfter
+    self.clock = clock
     self.now = now
     self.monotonicNow = monotonicNow
 
@@ -346,6 +374,8 @@ final class AnchorService {
     
     ensureListeningToGPS()
     startMonitoringSession()
+    lastWatchdogFixTimestamp = nil
+    restartSignalWatchdog()
     alarmAudioService.prepareAudioSession()
     notifyStateChange()
   }
@@ -357,6 +387,7 @@ final class AnchorService {
     self.triggerReason = nil
     self.isMuted = false
     resetDegradedState()
+    stopSignalWatchdog()
     persistState()
     
     alarmAudioService.stopSiren()
@@ -377,6 +408,7 @@ final class AnchorService {
     self.triggerReason = nil
     self.isMuted = false
     resetDegradedState()
+    stopSignalWatchdog()
     persistState()
     self.currentDistance = nil
     self.pendingFixBaseline = nil
@@ -418,6 +450,8 @@ final class AnchorService {
     switch status {
     case .armed:
       alarmAudioService.prepareAudioSession()
+      // A relaunch gets a fresh silence window to obtain its first fix.
+      restartSignalWatchdog()
     case .dragging:
       // `AnchorEvaluator` only emits `.triggerAlarm` on transitions out of `.armed`;
       // relaunching directly into persisted `.dragging` must explicitly restart the siren.
@@ -429,13 +463,103 @@ final class AnchorService {
     }
   }
   
+  /// Distance filter requested while this service monitors the position.
+  /// Why `.unfiltered` once armed: with any distance filter CoreLocation stays silent for a stationary vessel,
+  /// which is indistinguishable from a frozen GNSS stream. A steady stream gives the silence watchdog a reliable
+  /// heartbeat. Before arming a 1 m filter is enough for telemetry. Released with the monitoring token on disarm.
+  private var monitoringDistanceFilter: PositioningDistanceFilter {
+    switch status {
+    case .armed, .dragging:
+      return .unfiltered
+    case .inactive, .droppedPendingPosition, .dropped:
+      return .distance(Measurement(value: 1.0, unit: .meters))
+    }
+  }
+
   private func startMonitoringSession() {
-    if monitoringToken == nil {
+    let filter = monitoringDistanceFilter
+    if let token = monitoringToken {
+      token.update(distanceFilter: filter)
+    } else {
       monitoringToken = backgroundMonitoringService.startMonitoring(
         ownerIdentifier: "AnchorWatch",
-        // A 1-meter filter guarantees high-precision telemetry and immediate wakeup if the anchor drags.
-        distanceFilter: Measurement(value: 1.0, unit: .meters)
+        distanceFilter: filter
       )
+    }
+  }
+
+  // MARK: - Silence Watchdog Control
+
+  private func stopSignalWatchdog() {
+    signalWatchdogTask.task?.cancel()
+    signalWatchdogTask.task = nil
+    isSignalUncertain = false
+    lastWatchdogFixTimestamp = nil
+  }
+
+  /// Restarts the silence countdown from now. Only an armed watch is monitored: other statuses never raise
+  /// `.gpsSignalLost`, and `.dragging` already has an active alarm.
+  private func restartSignalWatchdog() {
+    signalWatchdogTask.task?.cancel()
+    signalWatchdogTask.task = nil
+    isSignalUncertain = false
+    guard status == .armed else { return }
+
+    let uncertainAfter = min(signalUncertainAfter, signalSilenceTimeout)
+    let remaining = signalSilenceTimeout - uncertainAfter
+    let clock = self.clock
+    signalWatchdogTask.task = Task { @MainActor [weak self] in
+      do {
+        try await clock.sleep(for: uncertainAfter)
+        // Optional chaining (no strong binding) so `self` is not retained across the next suspension point.
+        self?.markSignalUncertain()
+        try await clock.sleep(for: remaining)
+        self?.handleSignalSilenceExpired()
+      } catch {
+        // Cancelled by a fresh fix, disarm, clear or alarm: nothing to do.
+      }
+    }
+  }
+
+  private func markSignalUncertain() {
+    guard status == .armed, !isSignalUncertain else { return }
+    Logger.anchor.warning("⚓️ No fresh GPS fix for a while at anchor. Awaiting fix before raising the alarm.")
+    isSignalUncertain = true
+    notifyStateChange()
+  }
+
+  private func handleSignalSilenceExpired() {
+    guard status == .armed else { return }
+    Logger.anchor.fault("⚓️ GNSS silence timeout expired while armed.")
+    triggerAlarm(reason: .gpsSignalLost)
+  }
+
+  /// Feeds the watchdog with an incoming fix; the countdown restarts only for a fix proving a live stream.
+  /// A fix counts when:
+  /// - its own measurement time is fresh against the system clock, or
+  /// - its measurement time strictly progresses past every fix seen since arming. This keeps a healthy stream alive when
+  ///   the system clock is off by more than `maxDropFixAge` (e.g. an iPad without network time for days), whereas a cached
+  ///   position re-delivered with the same timestamp never progresses and is ignored.
+  /// Known trade-off: a buffered batch of old fixes with increasing timestamps also progresses. It restarts the countdown
+  /// once; the silence that follows still raises the alarm one window later, so detection is delayed, never lost.
+  /// A stationary vessel still emits fixes with new timestamps thanks to the unfiltered stream requested while armed.
+  private func registerFixForSignalWatchdog(_ fix: NavigationFix) {
+    guard status == .armed else { return }
+
+    let hasProgressed = lastWatchdogFixTimestamp.map { fix.timestamp > $0 } ?? false
+    // Always keep the maximum so an older cached fix after a newer one can never look like progress.
+    lastWatchdogFixTimestamp = max(lastWatchdogFixTimestamp ?? fix.timestamp, fix.timestamp)
+
+    guard isFresh(fix) || hasProgressed else {
+      Logger.anchor.warning("⚓️ Ignored stale, non-progressing fix for the silence watchdog (age: \(self.now().timeIntervalSince(fix.timestamp), privacy: .public)s).")
+      return
+    }
+
+    let wasUncertain = isSignalUncertain
+    restartSignalWatchdog()
+    // Publish the cleared hint explicitly rather than relying on the caller emitting a state afterwards.
+    if wasUncertain {
+      notifyStateChange()
     }
   }
   
@@ -479,8 +603,10 @@ final class AnchorService {
         switch state {
         case .active(let fix):
           self?.resetDegradedState()
+          self?.registerFixForSignalWatchdog(fix)
           self?.processLocationFix(fix, evaluateAlarm: true)
         case .degraded(let fix):
+          self?.registerFixForSignalWatchdog(fix)
           self?.handleDegradedLocationFix(fix)
         case .lost:
           self?.handleLostFix()
@@ -645,6 +771,7 @@ final class AnchorService {
           alarmAudioService.stopSiren()
           notificationService.clearAllNotifications()
           persistState()
+          restartSignalWatchdog()
         }
       }
     }
@@ -735,6 +862,7 @@ final class AnchorService {
     Logger.anchor.fault("🚨 ANCHOR ALARM TRIGGERED! Reason: \(String(describing: reason), privacy: .public)")
     
     cancelDegradedAlertTask()
+    stopSignalWatchdog()
     if isSensorDegraded {
       degradedPhase = .elapsed
     }

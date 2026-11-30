@@ -24,7 +24,7 @@ final class SimulatedPositioningService: PositioningService {
     .authorizedAlways
   }
 
-  private(set) var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 10.0, unit: .meters)
+  private(set) var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 10.0, unit: .meters))
   private(set) var lastKnownLocation: NavigationFix?
 
   private var locationContinuations: [UUID: AsyncStream<PositioningState>.Continuation] = [:]
@@ -144,12 +144,12 @@ final class SimulatedPositioningService: PositioningService {
     }
   }
 
-  func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {
-    currentDistanceFilter = distance
+  func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {
+    currentDistanceFilter = filter
   }
 
   func removeDistanceFilter(for identifier: String) {
-    currentDistanceFilter = Measurement(value: 10.0, unit: .meters)
+    currentDistanceFilter = .distance(Measurement(value: 10.0, unit: .meters))
   }
 
   private func startEmissionLoop() {

@@ -88,7 +88,7 @@ final class MockPositioningService: PositioningService {
   }
 
   var locationContinuation: LocationContinuationWrapper?
-  var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 10, unit: .meters)
+  var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 10, unit: .meters))
   
   var currentAuthorizationStatus: CLAuthorizationStatus = .notDetermined
   
@@ -143,7 +143,7 @@ final class MockPositioningService: PositioningService {
     return token
   }
   
-  func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {}
+  func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
   func removeDistanceFilter(for identifier: String) {}
   
   var requestedToken: MockBackgroundLocationToken?
@@ -164,14 +164,27 @@ final class MockPositioningService: PositioningService {
 @MainActor
 final class MockBackgroundMonitoringToken: BackgroundMonitoringToken {
   var isInvalidated = false
+  var distanceFilter: PositioningDistanceFilter
+  private(set) var updatedFilters: [PositioningDistanceFilter] = []
+
+  init(distanceFilter: PositioningDistanceFilter = .unfiltered) {
+    self.distanceFilter = distanceFilter
+  }
+
+  func update(distanceFilter: PositioningDistanceFilter) {
+    self.distanceFilter = distanceFilter
+    updatedFilters.append(distanceFilter)
+  }
   func invalidate() { isInvalidated = true }
 }
 
 @MainActor
 final class MockBackgroundMonitoringService: BackgroundMonitoringService {
   var requestedToken: MockBackgroundMonitoringToken?
-  func startMonitoring(ownerIdentifier: String, distanceFilter: Measurement<UnitLength>) -> any BackgroundMonitoringToken {
-    let token = MockBackgroundMonitoringToken()
+  private(set) var startCallCount = 0
+  func startMonitoring(ownerIdentifier: String, distanceFilter: PositioningDistanceFilter) -> any BackgroundMonitoringToken {
+    startCallCount += 1
+    let token = MockBackgroundMonitoringToken(distanceFilter: distanceFilter)
     requestedToken = token
     return token
   }

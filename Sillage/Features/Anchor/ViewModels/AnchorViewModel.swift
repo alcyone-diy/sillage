@@ -78,6 +78,8 @@ final class AnchorViewModel {
   private(set) var initialAccuracy: Measurement<UnitLength>?
   private(set) var anchorCoordinate: CLLocationCoordinate2D?
   private(set) var isAlertSilenced: Bool = false
+  /// No fresh GPS fix for a while while armed: the UI warns before the silence alarm (no siren yet).
+  private(set) var isSignalUncertain: Bool = false
   
   var isGPSAccuracyDegraded: Bool {
     guard let accuracy = gpsAccuracy else { return false }
@@ -167,6 +169,7 @@ final class AnchorViewModel {
     self.initialAccuracy = state.activeWatch?.initialAccuracy
     self.anchorCoordinate = incomingCoordinate
     self.isAlertSilenced = state.isMuted
+    self.isSignalUncertain = state.isSignalUncertain
 
     let resolvedRadius = state.activeWatch?.radius ?? anchorService.defaultRadius
     if self.configuredRadius != resolvedRadius {

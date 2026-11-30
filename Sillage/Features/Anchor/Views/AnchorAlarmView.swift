@@ -130,6 +130,7 @@ public struct AnchorAlarmView: View {
   private var hasPrimaryHeaderAlert: Bool {
     if case .droppedPendingPosition = viewModel.state { return true }
     if isDragging && viewModel.triggerReasonDescription != nil { return true }
+    if viewModel.isSignalUncertain { return true }
     if let initialAcc = viewModel.initialAccuracy?.converted(to: .meters).value, initialAcc > 15.0 { return true }
     if viewModel.isGPSAccuracyDegraded && viewModel.gpsAccuracy != nil { return true }
     if viewModel.anchorDropError != nil { return true }
@@ -178,6 +179,20 @@ public struct AnchorAlarmView: View {
       .foregroundColor(marineTheme.colors.destructive)
       .padding(MarineTheme.Spacing.small)
       .background(marineTheme.colors.destructiveBackground)
+      .cornerRadius(MarineTheme.Metrics.cornerRadius)
+    } else if viewModel.isSignalUncertain {
+      // Discreet pre-alarm hint: the silence alarm is still pending, so no siren and no destructive colors.
+      HStack(spacing: MarineTheme.Spacing.small) {
+        ProgressView()
+          .tint(marineTheme.colors.warning)
+        Text("Waiting for GPS fix. Alarm will sound if the signal is not restored.")
+          .marineFont(.caption)
+          .bold()
+          .multilineTextAlignment(.center)
+      }
+      .foregroundStyle(marineTheme.colors.warning)
+      .padding(MarineTheme.Spacing.small)
+      .background(marineTheme.colors.warning.opacity(0.2))
       .cornerRadius(MarineTheme.Metrics.cornerRadius)
     } else if let initialAcc = viewModel.initialAccuracy, initialAcc.converted(to: .meters).value > 15.0 {
       HStack(spacing: 4) {

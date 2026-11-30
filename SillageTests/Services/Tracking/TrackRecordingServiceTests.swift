@@ -33,7 +33,7 @@ struct TrackRecordingServiceTests {
   @MainActor
   class MockPositioningService: PositioningService, Sendable {
     let (locationUpdates, locationContinuation) = AsyncStream.makeStream(of: PositioningState.self)
-    var currentDistanceFilter: Measurement<UnitLength> = Measurement(value: 5, unit: .meters)
+    var currentDistanceFilter: PositioningDistanceFilter = .distance(Measurement(value: 5, unit: .meters))
     let (authorizationStatusStream, authContinuation) = AsyncStream.makeStream(of: CLAuthorizationStatus.self)
     
     var currentAuthorizationStatus: CLAuthorizationStatus = .notDetermined
@@ -64,9 +64,9 @@ struct TrackRecordingServiceTests {
       }
     }
     
-    var requestedDistanceFilters: [String: Double] = [:]
-    func requestDistanceFilter(_ distance: Measurement<UnitLength>, for identifier: String) {
-      requestedDistanceFilters[identifier] = distance.converted(to: .meters).value
+    var requestedDistanceFilters: [String: PositioningDistanceFilter] = [:]
+    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {
+      requestedDistanceFilters[identifier] = filter
     }
     func removeDistanceFilter(for identifier: String) {
       requestedDistanceFilters.removeValue(forKey: identifier)
@@ -431,7 +431,7 @@ struct TrackRecordingServiceTests {
 
   // MARK: - Token and Filter Tests
   
-  @Test("TrackRecording acquires UpdateToken and forces 0m distance filter")
+  @Test("TrackRecording acquires UpdateToken and requests no distance filter while acquiring the first fix")
   func testTrackRecording_AcquiresUpdateToken_And_ForcesZeroFilter() async throws {
     let mockPositioning = MockPositioningService()
     let databaseManager = try makeDatabaseManager()
@@ -451,7 +451,7 @@ struct TrackRecordingServiceTests {
     
     // Assertions
     #expect(mockPositioning.requestLocationUpdatesCallCount == 1)
-    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == 0.0)
+    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == PositioningDistanceFilter.unfiltered)
   }
   
   @Test("TrackRecording restores distance filter to 5m on first valid fix")
@@ -471,7 +471,7 @@ struct TrackRecordingServiceTests {
     
     service.startRecording()
     #expect(service.state == .waitingForFix)
-    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == 0.0)
+    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == PositioningDistanceFilter.unfiltered)
     
     // Action: Inject a valid fix
     let validFix = createNavigationFix(latitude: 45.0, longitude: -1.0)
@@ -482,9 +482,53 @@ struct TrackRecordingServiceTests {
     
     // Assertions
     #expect(service.state == .recording)
-    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == 5.0)
+    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == .distance(Measurement(value: 5, unit: .meters)))
   }
   
+  @Test("A stationary 1 Hz stream (unfiltered, e.g. anchor armed in parallel) does not saturate the track")
+  func testTrackRecording_StationaryOneHzStream_DoesNotSaturateTrack() async throws {
+    let mockPositioning = MockPositioningService()
+    let databaseManager = try makeDatabaseManager()
+    let mockPreferences = MockPreferencesService()
+    mockPreferences.clearAll()
+
+    let service = TrackRecordingService(
+      positioningService: mockPositioning,
+      databaseManager: databaseManager,
+      preferencesService: mockPreferences,
+      messageService: MessageService()
+    )
+    service.startRecording()
+
+    let start = Date()
+    mockPositioning.emit(fix: createNavigationFix(latitude: 45.0, longitude: -1.0, speed: 0, timestamp: start))
+    try await waitUntil { service.trackPoints.count == 1 }
+
+    // 30 identical-position fixes, one per second.
+    for second in 1...30 {
+      mockPositioning.emit(fix: createNavigationFix(
+        latitude: 45.0,
+        longitude: -1.0,
+        speed: 0,
+        timestamp: start.addingTimeInterval(Double(second))
+      ))
+    }
+
+    // A 31st fix moved by ~22 m passes the distance filter. Fixes are processed in order, so once it is recorded
+    // the 30 stationary ones before it were necessarily consumed and rejected (no timing assumption).
+    mockPositioning.emit(fix: createNavigationFix(
+      latitude: 45.0002,
+      longitude: -1.0,
+      speed: 0,
+      timestamp: start.addingTimeInterval(31)
+    ))
+    try await waitUntil { service.trackPoints.count == 2 }
+
+    // `TrackFilters` (min distance / min interval) discarded the stationary fixes before persistence.
+    #expect(service.trackPoints.count == 2)
+    #expect(service.state == .recording)
+  }
+
   @Test("TrackRecording releases tokens on stop")
   func testTrackRecording_ReleasesTokens_OnStop() async throws {
     let mockPositioning = MockPositioningService()
@@ -554,7 +598,7 @@ struct TrackRecordingServiceTests {
     #expect(service.state == .waitingForFix)
     #expect(mockPositioning.requestLocationUpdatesCallCount == 1)
     #expect(mockPositioning.requestBackgroundLocationCallCount == 1)
-    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == 5.0)
+    #expect(mockPositioning.requestedDistanceFilters["TrackRecording"] == .distance(Measurement(value: 5, unit: .meters)))
 
     let resumedFix = createNavigationFix(latitude: 45.001, longitude: -1.001, timestamp: Date())
     mockPositioning.emit(fix: resumedFix)
