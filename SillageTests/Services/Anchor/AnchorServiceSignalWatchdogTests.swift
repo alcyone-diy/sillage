@@ -57,10 +57,19 @@ struct AnchorServiceSignalWatchdogTests {
       for _ in 0..<50 { await Task.yield() }
     }
 
+    /// Advances virtual time in 1 s steps, letting tasks settle after each one.
+    /// Why: the watchdog registers its second sleep only after resuming from the first. A single big jump can finish
+    /// before that task runs (under CPU load), so the second deadline would be computed from the end of the jump
+    /// instead of the real boundary and the alarm would fire late.
     func advance(_ seconds: Double) async {
-      dateBox.date = dateBox.date.addingTimeInterval(seconds)
-      await clock.advance(by: .seconds(seconds))
-      await settle()
+      var remaining = seconds
+      while remaining > 0 {
+        let step = min(1, remaining)
+        dateBox.date = dateBox.date.addingTimeInterval(step)
+        await clock.advance(by: .seconds(step))
+        await settle()
+        remaining -= step
+      }
     }
 
     /// `ageSeconds` is relative to the virtual system date; `offsetMeters` keeps each delivered fix distinguishable
