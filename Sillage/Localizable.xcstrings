@@ -2159,6 +2159,9 @@
     "Waiting for connection" : {
 
     },
+    "Waiting for GPS fix. Alarm will sound if the signal is not restored." : {
+
+    },
     "Waiting for GPS..." : {
 
     },
