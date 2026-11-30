@@ -29,6 +29,8 @@ struct ContentView: View {
   @State private var panelManagerViewModel = PanelManagerViewModel()
   @State private var localSheetPresented: Bool = false
   @State private var permissionGateType: PermissionGateType? = nil
+  // Same diameter as the FAB buttons (shared with `MarineFABStyle`), needed to line the native compass up with them.
+  @MarineFABDiameter private var fabSide: CGFloat
 
   var body: some View {
     GeometryReader { geo in
@@ -42,7 +44,7 @@ struct ContentView: View {
 
         // Conditional display of the map (if the current map source was successfully found)
         if chartViewModel.currentChartSource != nil {
-          MapLibreView(viewModel: chartViewModel)
+          MapLibreView(viewModel: chartViewModel, compassMargins: compassMargins, compassScale: fabSide / MarineTheme.Spacing.compassSize)
             .ignoresSafeArea() // Essential for full-screen immersion
         } else {
           // Fallback view if MBTiles data cannot be loaded
@@ -125,6 +127,11 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 16) {
               MapScaleView(mapScale: chartViewModel.mapScale, zoomLevel: chartViewModel.zoomLevel)
                 .padding(.leading, 8)
+
+              // Reserves the second button row, taken by the native MapLibre compass floating above the locate button
+              Color.clear
+                .frame(width: MarineTheme.Spacing.compassSize, height: fabSide)
+                .accessibilityHidden(true)
 
               // Location / Recenter Button (ALWAYS DISPLAYED)
               Button(action: {
@@ -441,6 +448,19 @@ struct ContentView: View {
     case .northUp: return .trackingNorthUp
     case .courseUp: return .trackingCourseUp
     }
+  }
+
+  /// Margins placing the native compass on the second button row, above the locate button.
+  /// Horizontally it shares the locate button's center axis; vertically its center lines up with the center
+  /// of the checklist button stacked above the command panel button (same size, same `extraLarge` spacing).
+  /// Why: the compass is 40 pt while FABs are 44 pt (66 pt in Glove Mode), so both centers are derived from the FAB side.
+  private var compassMargins: CGPoint {
+    let buttonPadding = MarineTheme.Spacing.medium
+    let sideInset = (fabSide - MarineTheme.Spacing.compassSize) / 2
+    return CGPoint(
+      x: buttonPadding + sideInset,
+      y: buttonPadding + locationButtonBottomPadding + fabSide + MarineTheme.Spacing.compassButtonGap + sideInset
+    )
   }
 
   /// Dynamically computes the bottom padding for the Location FAB to maintain exact theme spacing above active confirmation cards.

@@ -20,6 +20,26 @@ struct MapLibreView: UIViewRepresentable {
   @Environment(RouteService.self) private var routeService
   @Environment(OfflineSelectionViewModel.self) private var offlineSelectionViewModel
   var viewModel: ChartViewModel
+  /// Leading / bottom margins of the compass. Driven by the SwiftUI overlay so the compass stays centered
+  /// above the locate button (which is elevated while an action confirmation card is shown).
+  var compassMargins: CGPoint
+  /// Visual scale of the native compass so it matches the FAB diameter. A `transform` scales around the center,
+  /// so the margins above (computed for the 40 pt layout box) keep the compass centered.
+  var compassScale: CGFloat
+
+  /// Scales the compass to `scale` while preserving the rotation MapLibre applies to it.
+  /// MapLibre rewrites the compass `transform` (pure rotation) on every camera change, so this must be re-applied
+  /// after each of them; it is idempotent (the current scale is measured from the matrix, never accumulated).
+  @MainActor
+  static func applyCompassScale(_ scale: CGFloat, to mapView: MLNMapView) {
+    let compassView = mapView.compassView
+    let current = compassView.transform
+    let currentScale = hypot(current.a, current.b)
+    guard currentScale > 0 else { return }
+    let factor = scale / currentScale
+    guard abs(factor - 1) > 0.001 else { return }
+    compassView.transform = current.scaledBy(x: factor, y: factor)
+  }
 
   func makeUIView(context: Context) -> MLNMapView {
     let mapView = MarineMapView(frame: .zero)
@@ -67,15 +87,31 @@ struct MapLibreView: UIViewRepresentable {
     mapView.attributionButton.isHidden = true
     mapView.logoView.isHidden = true
 
-    // Configure compass to remain permanently visible at top-right below top HUD overlay
+    // Compass stays permanently visible at bottom-left, right above the locate button (margins kept in sync in `updateUIView`).
+    // Why: the top-right corner competed with the telemetry HUD; the thumb already rests near the locate button.
     mapView.compassView.compassVisibility = .visible
-    mapView.compassViewPosition = .topRight
-    mapView.compassViewMargins = CGPoint(
-      x: MarineTheme.Spacing.medium,
-      y: MarineTheme.Spacing.compassTopMargin
-    )
+    mapView.compassViewPosition = .bottomLeft
+    mapView.compassViewMargins = compassMargins
+    Self.applyCompassScale(compassScale, to: mapView)
 
     coordinator.mapView = mapView
+    // MapLibre rewrites the compass transform outside the delegate callbacks, so observe it to keep our scale.
+    // Why: MapLibre writes on the main thread today, but nothing guarantees it. The main-thread path stays synchronous
+    // (a deferred re-apply would flash the compass at its native size mid-rotation); any other thread hops to the
+    // main actor instead of trapping.
+    coordinator.compassTransformObservation = mapView.compassView.layer.observe(\.transform) { [weak coordinator, weak mapView] _, _ in
+      if Thread.isMainThread {
+        MainActor.assumeIsolated {
+          guard let coordinator, let mapView else { return }
+          MapLibreView.applyCompassScale(coordinator.parent.compassScale, to: mapView)
+        }
+      } else {
+        Task { @MainActor [weak coordinator, weak mapView] in
+          guard let coordinator, let mapView else { return }
+          MapLibreView.applyCompassScale(coordinator.parent.compassScale, to: mapView)
+        }
+      }
+    }
     mapView.delegate = coordinator
 
     if let blankStyleURL = createBlankStyleJSON() {
@@ -144,6 +180,11 @@ struct MapLibreView: UIViewRepresentable {
     let coordinator = context.coordinator
     coordinator.parent = self
 
+    if uiView.compassViewMargins != compassMargins {
+      uiView.compassViewMargins = compassMargins
+    }
+    Self.applyCompassScale(compassScale, to: uiView)
+
     // Unconditionally construct snapshot so SwiftUI tracks all `@Observable` dependencies
     // even if the MapLibre style hasn't finished loading yet.
     // `activeTrackPoints` is scoped locally and never stored inside `lastSnapshot` to preserve CoW refcount == 1.
@@ -197,6 +238,9 @@ struct MapLibreView: UIViewRepresentable {
   }
 
   static func dismantleUIView(_ uiView: MLNMapView, coordinator: Coordinator) {
+    // Stop observing before the map view is torn down so no callback fires mid-teardown.
+    coordinator.compassTransformObservation?.invalidate()
+    coordinator.compassTransformObservation = nil
     coordinator.parent.offlineSelectionViewModel.defaultSelectionBoundsProvider = nil
     coordinator.cancelTasks()
   }
@@ -257,6 +301,8 @@ struct MapLibreView: UIViewRepresentable {
 
     private var networkObservationTask: TaskCancellable?
     weak var mapView: MLNMapView?
+    /// Re-applies the compass scale whenever MapLibre rewrites the compass transform (it does so outside the delegate callbacks).
+    var compassTransformObservation: NSKeyValueObservation?
     weak var pinPanGesture: UIPanGestureRecognizer?
 
     private var isUserActivelyInteractingWithTools: Bool {

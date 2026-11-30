@@ -10,17 +10,28 @@
 
 import SwiftUI
 
-struct MarineFABStyle: ButtonStyle {
-  let backgroundColor: Color
+/// Diameter of the circular floating action buttons: the theme's minimum touch target (Glove Mode aware),
+/// scaled by Dynamic Type.
+///
+/// Single source of truth: `MarineFABStyle` sizes its buttons with it, and anything that must line up with those
+/// buttons (e.g. the native MapLibre compass, which lives outside SwiftUI) reads the same value, so they cannot drift apart.
+@propertyWrapper
+struct MarineFABDiameter: DynamicProperty {
   @Environment(\.marineTheme) private var marineTheme
   @ScaledMetric(relativeTo: .body) private var scaleFactor: CGFloat = 1.0
 
+  var wrappedValue: CGFloat {
+    marineTheme.minTouchTarget * scaleFactor
+  }
+}
+
+struct MarineFABStyle: ButtonStyle {
+  let backgroundColor: Color
+  @MarineFABDiameter private var diameter
+
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .frame(
-        width: marineTheme.minTouchTarget * scaleFactor,
-        height: marineTheme.minTouchTarget * scaleFactor
-      )
+      .frame(width: diameter, height: diameter)
       .background(backgroundColor)
       .clipShape(Circle())
       .shadow(radius: 5)

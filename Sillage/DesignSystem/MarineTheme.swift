@@ -172,8 +172,16 @@ struct MarineTheme: Equatable, Hashable, Sendable {
     /// Standard top offset for floating top telemetry HUD cards below the safe area
     nonisolated static let hudCardTopPadding: CGFloat = 10.0
 
-    /// Vertical margin offset for native MapLibre compass to clear top telemetry HUD overlay
-    nonisolated static let compassTopMargin: CGFloat = 90.0
+    /// Vertical space reserved at the top of the screen for the telemetry HUD overlay.
+    /// Camera framings (navigation target, offline region selection) add it to their top inset so the framed content stays clear of the HUD.
+    nonisolated static let hudTopClearance: CGFloat = 90.0
+
+    /// Side of the native MapLibre compass (fixed by the SDK). The SwiftUI overlay reserves this space above the locate button.
+    nonisolated static let compassSize: CGFloat = 40.0
+
+    /// Gap between the native compass and the locate button it sits on top of.
+    /// Same as the spacing between the stacked checklist / command panel buttons on the right, for a symmetric look.
+    nonisolated static let compassButtonGap: CGFloat = extraLarge
 
     /// Standard margin for full-screen overlay action cards
     nonisolated static let overlayCardBottom: CGFloat = 40.0
@@ -195,7 +203,7 @@ struct MarineTheme: Equatable, Hashable, Sendable {
 
     /// Standard edge insets for framing vessel and active navigation targets (GoTo waypoint) cleanly within viewport panels.
     nonisolated static let navigationTargetFramingPadding = UIEdgeInsets(
-      top: MarineTheme.Spacing.compassTopMargin + MarineTheme.Spacing.hudCardTopPadding,
+      top: MarineTheme.Spacing.hudTopClearance + MarineTheme.Spacing.hudCardTopPadding,
       left: MarineTheme.Spacing.extraLarge * 3,
       bottom: MarineTheme.Spacing.overlayCardBottom + MarineTheme.Spacing.extraLarge * 2,
       right: MarineTheme.Spacing.extraLarge * 3
@@ -272,10 +280,10 @@ struct MarineTheme: Equatable, Hashable, Sendable {
   }
 
   /// Computes the dynamic UIEdgeInsets for framing an offline region selection comfortably within the interactive chart viewport.
-  /// Dynamically accounts for top telemetry / compass clearances, horizontal touch targets (including Glove Mode),
+  /// Dynamically accounts for top telemetry HUD clearance, horizontal touch targets (including Glove Mode),
   /// and the bottom action confirmation card (`MarineActionConfirmationCard`).
   var offlineSelectionEdgeInsets: UIEdgeInsets {
-    let top = MarineTheme.Spacing.compassTopMargin + MarineTheme.Spacing.hudCardTopPadding
+    let top = MarineTheme.Spacing.hudTopClearance + MarineTheme.Spacing.hudCardTopPadding
     let horizontal = minTouchTarget + MarineTheme.Spacing.medium
     let estimatedCardHeight: CGFloat = isGloveMode ? 170.0 : 140.0
     let bottom = estimatedCardHeight + MarineTheme.Spacing.overlayCardBottom + MarineTheme.Spacing.large
