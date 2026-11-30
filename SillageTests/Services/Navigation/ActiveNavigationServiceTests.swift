@@ -209,6 +209,33 @@ struct ActiveNavigationServiceTests {
     #expect(record?.originCoordinate == pontoonCoord)
   }
 
+  @Test("A Go To leg requests the unfiltered positioning heartbeat while active and releases it when cleared")
+  @MainActor
+  func testGoToRequestsPositioningHeartbeat() async throws {
+    let db = try DatabaseManager.inMemory()
+    let waypointService = WaypointService(databaseManager: db)
+    let target = Self.makeWaypoint()
+    try await waypointService.saveWaypoint(target)
+
+    final class Recorder { var requests: [Bool] = [] }
+    let recorder = Recorder()
+    let (stream, _) = AsyncStream<InstrumentState>.makeStream()
+    let service = ActiveNavigationService(
+      databaseManager: db,
+      currentInstrumentState: { nil },
+      observeInstrumentState: { stream },
+      setPositioningHeartbeat: { recorder.requests.append($0) }
+    )
+    await service.start()
+    defer { service.stop() }
+
+    try await service.setDestination(waypointID: target.id)
+    #expect(recorder.requests == [true])
+
+    try await service.setDestination(waypointID: nil)
+    #expect(recorder.requests == [true, false])
+  }
+
   @Test("Deferred origin lock ignores .lost/.degraded/.stale and locks on first .active fix, surviving app restart")
   @MainActor
   func testDeferredOriginLockAndAppRestartStatePreservation() async throws {
@@ -443,7 +470,8 @@ struct ActiveNavigationServiceTests {
       courseOverGroundAccuracy: nil,
       speedOverGround: nil,
       speedOverGroundAccuracy: nil,
-      timestamp: Date(timeIntervalSince1970: 1_700_000_000)
+      // Must be recent: the damping service flags a fix older than its stale threshold as `.stale`, not `.active`.
+      timestamp: Date()
     )
     positioningService.yieldLocation(.active(staleParisFix))
     try await waitUntil { instrumentDampingService.state?.gpsState == .active }

@@ -32,12 +32,16 @@ struct ActiveRouteServiceTests {
     let continuation: AsyncStream<InstrumentState>.Continuation
     var events: [ActiveRouteEvent] = []
     var eventsTask: Task<Void, Never>?
+    final class HeartbeatRecorder { var requests: [Bool] = [] }
+    let heartbeat = HeartbeatRecorder()
+    var heartbeatRequests: [Bool] { heartbeat.requests }
 
     init(db: DatabaseManager) async {
       self.db = db
       let (stream, continuation) = AsyncStream<InstrumentState>.makeStream()
       self.continuation = continuation
       let box = self.box
+      let heartbeat = self.heartbeat
       routeService = RouteService(databaseManager: db)
       await routeService.start()
       navigationService = ActiveNavigationService(
@@ -50,7 +54,8 @@ struct ActiveRouteServiceTests {
         routeService: routeService,
         activeNavigationService: navigationService,
         currentInstrumentState: { box.state },
-        observeInstrumentState: { stream }
+        observeInstrumentState: { stream },
+        setPositioningHeartbeat: { heartbeat.requests.append($0) }
       )
       await service.start()
       let eventStream = service.events
@@ -124,6 +129,91 @@ struct ActiveRouteServiceTests {
     let stored = try await persistedProgress(harness.db)
     #expect(stored?.routeID == route.id)
     #expect(stored?.targetIndex == 0)
+  }
+
+  @Test("An active route requests the unfiltered positioning heartbeat and releases it when stopped")
+  func routeRequestsPositioningHeartbeat() async throws {
+    let harness = await Harness(db: try DatabaseManager.inMemory())
+    let route = try await makeRoute(in: harness)
+    harness.send(Self.state(longitude: -1.45))
+    #expect(harness.heartbeatRequests.isEmpty)
+
+    try await harness.service.start(routeID: route.id, direction: .forward, startIndex: 0)
+    #expect(harness.heartbeatRequests == [true])
+
+    harness.service.stopRoute()
+    #expect(harness.heartbeatRequests == [true, false])
+  }
+
+  @Test("A cached fix inside the arrival radius flags GPS stale and never advances the route")
+  func cachedFixInsideRadiusDoesNotArrive() async throws {
+    let db = try DatabaseManager.inMemory()
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let positioning = MockPositioningService()
+    let damping = InstrumentDampingService(
+      positioningService: positioning,
+      clock: ContinuousClock(),
+      dateProvider: { now }
+    )
+    damping.start()
+    defer { damping.stop() }
+
+    let routeService = RouteService(databaseManager: db)
+    await routeService.start()
+    let navigationService = ActiveNavigationService(databaseManager: db, instrumentDampingService: damping)
+    let service = ActiveRouteService(
+      databaseManager: db,
+      routeService: routeService,
+      activeNavigationService: navigationService,
+      instrumentDampingService: damping
+    )
+    await service.start()
+    defer { service.stop() }
+
+    final class EventBox { var events: [ActiveRouteEvent] = [] }
+    let eventBox = EventBox()
+    let eventStream = service.events
+    let eventsTask = Task { @MainActor in
+      for await event in eventStream { eventBox.events.append(event) }
+    }
+    defer { eventsTask.cancel() }
+
+    func fix(longitude: Double, age: TimeInterval) -> NavigationFix {
+      NavigationFix(
+        coordinate: CLLocationCoordinate2D(latitude: 46.0, longitude: longitude),
+        horizontalAccuracy: Measurement(value: 5, unit: .meters),
+        courseOverGround: Measurement(value: 90, unit: .degrees),
+        courseOverGroundAccuracy: nil,
+        speedOverGround: Measurement(value: 5, unit: .knots),
+        speedOverGroundAccuracy: nil,
+        timestamp: now.addingTimeInterval(-age)
+      )
+    }
+
+    let points = Self.longitudes.map {
+      RoutePoint(coordinate: CLLocationCoordinate2D(latitude: 46.0, longitude: $0))
+    }
+    let route = try await routeService.createRoute(name: "Coastal", points: points)
+
+    // Fresh fix ~3.8 km from the first waypoint, then the route starts.
+    positioning.yieldLocation(.active(fix(longitude: -1.45, age: 0)))
+    try await waitUntil { damping.state?.gpsState == .active }
+    try await service.start(routeID: route.id, direction: .forward, startIndex: 0)
+    #expect(service.activeRoute?.targetIndex == 0)
+
+    // CoreLocation replays a cached fix, 60 s old, that sits right on the waypoint.
+    positioning.yieldLocation(.active(fix(longitude: -1.4001, age: 60)))
+    try await waitUntil { damping.state?.gpsState == .stale }
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(service.activeRoute?.targetIndex == 0)
+    #expect(eventBox.events.isEmpty)
+    #expect(service.metrics == .empty)
+
+    // Control: the very same position, delivered fresh, does arrive (the test would otherwise prove nothing).
+    positioning.yieldLocation(.active(fix(longitude: -1.4001, age: 0)))
+    try await waitUntil { service.activeRoute?.targetIndex == 1 }
+    #expect(service.activeRoute?.targetIndex == 1)
   }
 
   @Test("A route deleted or shortened while a Go To is being cancelled is not started")

@@ -51,7 +51,9 @@ public final class ActiveRouteService {
 
   // MARK: - Observable Domain State
 
-  public private(set) var activeRoute: ActiveRoute?
+  public private(set) var activeRoute: ActiveRoute? {
+    didSet { updatePositioningHeartbeat() }
+  }
   public private(set) var metrics: ActiveRouteMetrics = .empty
 
   public var activeRouteID: String? { activeRoute?.routeID }
@@ -92,6 +94,11 @@ public final class ActiveRouteService {
   @ObservationIgnored private let observeInstrumentStateProvider: @MainActor () -> AsyncStream<InstrumentState>
   @ObservationIgnored private let arrivalRadiusProvider: @MainActor () -> Measurement<UnitLength>
   @ObservationIgnored private let dateProvider: @Sendable () -> Date
+  /// Asks for (or releases) an unfiltered positioning stream while a route is active.
+  /// Why: arrival and leg metrics must never rely on a frozen position, and the stale-GPS watchdog is only
+  /// reliable on an unfiltered stream (a stationary vessel is otherwise silent under a distance filter).
+  @ObservationIgnored private let setPositioningHeartbeat: @MainActor (Bool) -> Void
+  @ObservationIgnored private var isPositioningHeartbeatRequested = false
 
   @ObservationIgnored private var eventContinuations: [UUID: AsyncStream<ActiveRouteEvent>.Continuation] = [:]
   @ObservationIgnored private var instrumentObservationTask: TaskCancellable?
@@ -110,8 +117,10 @@ public final class ActiveRouteService {
     currentInstrumentState: @escaping @MainActor () -> InstrumentState?,
     observeInstrumentState: @escaping @MainActor () -> AsyncStream<InstrumentState>,
     arrivalRadius: @escaping @MainActor () -> Measurement<UnitLength> = { ActiveRouteEvaluator.defaultArrivalRadius },
+    setPositioningHeartbeat: @escaping @MainActor (Bool) -> Void = { _ in },
     dateProvider: @escaping @Sendable () -> Date = { Date() }
   ) {
+    self.setPositioningHeartbeat = setPositioningHeartbeat
     self.databaseManager = databaseManager
     self.routeService = routeService
     self.activeNavigationService = activeNavigationService
@@ -144,6 +153,9 @@ public final class ActiveRouteService {
         return instrumentDampingService.observeState()
       },
       arrivalRadius: arrivalRadius,
+      setPositioningHeartbeat: { [weak instrumentDampingService] requested in
+        instrumentDampingService?.setHeartbeatRequested(requested, for: "ActiveRoute")
+      },
       dateProvider: dateProvider
     )
   }
@@ -180,6 +192,10 @@ public final class ActiveRouteService {
   public func stop() {
     instrumentObservationTask?.cancel()
     instrumentObservationTask = nil
+    if isPositioningHeartbeatRequested {
+      isPositioningHeartbeatRequested = false
+      setPositioningHeartbeat(false)
+    }
     for continuation in eventContinuations.values {
       continuation.finish()
     }
@@ -279,6 +295,13 @@ public final class ActiveRouteService {
   }
 
   // MARK: - State
+
+  private func updatePositioningHeartbeat() {
+    let needed = activeRoute != nil
+    guard needed != isPositioningHeartbeatRequested else { return }
+    isPositioningHeartbeatRequested = needed
+    setPositioningHeartbeat(needed)
+  }
 
   /// Single entry point for every progress change: memory, edit lock and persistence stay in step.
   ///

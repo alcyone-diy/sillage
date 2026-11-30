@@ -128,8 +128,53 @@ struct InstrumentDampingServiceTests {
       }
     }
     func requestBackgroundLocation() -> any BackgroundLocationToken { MockBackgroundToken() }
-    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {}
-    func removeDistanceFilter(for identifier: String) {}
+    var requestedFilters: [String: PositioningDistanceFilter] = [:]
+    func requestDistanceFilter(_ filter: PositioningDistanceFilter, for identifier: String) {
+      requestedFilters[identifier] = filter
+    }
+    func removeDistanceFilter(for identifier: String) {
+      requestedFilters.removeValue(forKey: identifier)
+    }
+  }
+
+  // MARK: - Stale GPS watchdog helpers
+
+  /// Frozen "now" injected as the service `dateProvider`, so fix ages never depend on the wall clock of the test run.
+  private static let referenceDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+  @MainActor
+  private static func makeService(
+    _ positioning: MockPositioningService,
+    _ clock: MockClock
+  ) -> InstrumentDampingService<MockClock> {
+    InstrumentDampingService(
+      positioningService: positioning,
+      clock: clock,
+      dateProvider: { referenceDate }
+    )
+  }
+
+  private static func makeFix(
+    speed: Double = 2.0,
+    cog: Double = 90.0,
+    age: TimeInterval = 0,
+    coordinate: CLLocationCoordinate2D = CLLocationCoordinate2D(latitude: 45, longitude: 45)
+  ) -> NavigationFix {
+    NavigationFix(
+      coordinate: coordinate,
+      horizontalAccuracy: Measurement(value: 5, unit: .meters),
+      courseOverGround: Measurement(value: cog, unit: .degrees),
+      courseOverGroundAccuracy: nil,
+      speedOverGround: Measurement(value: speed, unit: .knots),
+      speedOverGroundAccuracy: nil,
+      timestamp: referenceDate.addingTimeInterval(-age)
+    )
+  }
+
+  /// Waits until the watchdog loop is parked on the mock clock, so advancing time is deterministic.
+  @MainActor
+  private static func waitForWatchdog(_ clock: MockClock) async throws {
+    try await waitFor { clock.sleeperCount == 1 }
   }
 
   @Test("COG Circular Average (Crossing 360/0)")
@@ -630,4 +675,337 @@ struct InstrumentDampingServiceTests {
 
     service.stop()
   }
+
+  // MARK: - Stale GPS watchdog
+
+  @Test("Silence of an unfiltered stream beyond the threshold flags .stale and nils SOG/COG")
+  @MainActor
+  func testUnfilteredSilenceFlagsStale() async throws {
+    let positioning = MockPositioningService()
+    positioning.currentDistanceFilter = .unfiltered
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active && service.state?.smoothedSOG != nil }
+    try await Self.waitForWatchdog(clock)
+
+    // Just before the threshold: no stale yet (SOG already dropped by the 4 s stationary rule).
+    clock.advance(by: .seconds(14.5))
+    try await waitFor { service.state?.smoothedSOG == nil }
+    #expect(service.state?.gpsState == .active)
+
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(1.0))
+    try await waitFor { service.state?.gpsState == .stale }
+    #expect(service.state?.smoothedSOG == nil)
+    #expect(service.state?.smoothedCOG == nil)
+    #expect(service.state?.courseState == .stopped)
+
+    service.stop()
+  }
+
+  @Test("A fresh fix identical to the frozen one lifts .stale despite the UI throttle")
+  @MainActor
+  func testFreshFixAfterStaleRecovers() async throws {
+    let positioning = MockPositioningService()
+    positioning.currentDistanceFilter = .unfiltered
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(16))
+    try await waitFor { service.state?.gpsState == .stale }
+
+    // Same position, same speed, less than 1 s after the stale state: the throttle must not swallow it.
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    #expect(service.state?.smoothedSOG?.value == 2.0)
+
+    // A degraded recovery is also reported. The restarted watchdog must be parked on the clock before time moves.
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(16))
+    try await waitFor { service.state?.gpsState == .stale }
+    positioning.continuation.yield(.degraded(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .degraded }
+
+    service.stop()
+  }
+
+  @Test("A cached fix older than the threshold is emitted as .stale and is no heartbeat")
+  @MainActor
+  func testOutdatedFixIsStale() async throws {
+    let positioning = MockPositioningService()
+    positioning.currentDistanceFilter = .unfiltered
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix(age: 60)))
+    try await waitFor { service.state?.gpsState == .stale }
+    #expect(service.state?.smoothedSOG == nil)
+    #expect(service.state?.smoothedCOG == nil)
+    // No heartbeat: the cached fix must not start the watchdog loop.
+    #expect(clock.sleeperCount == 0)
+
+    // A fresh fix then brings the state back.
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+
+    // An already fresh state turns stale again if CoreLocation replays an old fix, whatever the filter.
+    positioning.continuation.yield(.active(Self.makeFix(age: 30)))
+    try await waitFor { service.state?.gpsState == .stale }
+
+    service.stop()
+  }
+
+  @Test("An outdated fix is stale under a distance filter too")
+  @MainActor
+  func testOutdatedFixIsStaleUnderDistanceFilter() async throws {
+    let positioning = MockPositioningService()
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.degraded(Self.makeFix(age: 20)))
+    try await waitFor { service.state?.gpsState == .stale }
+
+    service.stop()
+  }
+
+  @Test("The stale watchdog never overwrites .lost")
+  @MainActor
+  func testStaleNeverOverwritesLost() async throws {
+    let positioning = MockPositioningService()
+    positioning.currentDistanceFilter = .unfiltered
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    positioning.continuation.yield(.lost(StubError.lost))
+    try await waitFor { service.state?.gpsState == .lost }
+    // Losing the signal cancels the pending watchdog.
+    try await waitFor { clock.sleeperCount == 0 }
+
+    clock.advance(by: .seconds(120))
+    do {
+      try await waitFor(timeout: .milliseconds(50)) { service.state?.gpsState == .stale }
+    } catch {
+      // Expected: still lost.
+    }
+    #expect(service.state?.gpsState == .lost)
+    #expect(service.state?.smoothedSOG == nil)
+
+    service.stop()
+  }
+
+  @Test("Under a distance filter silence is only a stationary vessel, never .stale")
+  @MainActor
+  func testDistanceFilterSilenceIsNotStale() async throws {
+    let positioning = MockPositioningService()
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    clock.advance(by: .seconds(300))
+    try await waitFor { service.state?.smoothedSOG == nil }
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(300))
+    do {
+      try await waitFor(timeout: .milliseconds(50)) { service.state?.gpsState == .stale }
+    } catch {
+      // Expected: not stale.
+    }
+    #expect(service.state?.gpsState == .active)
+    #expect(service.state?.courseState == .stopped)
+
+    service.stop()
+  }
+
+  @Test("Starting a route on a motionless boat leaves a full grace window before .stale")
+  @MainActor
+  func testUnfilteredGraceWindowAfterFilterSwitch() async throws {
+    let positioning = MockPositioningService()
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix(speed: 0.0)))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    // Five quiet minutes under the distance filter: healthy GPS, nothing delivered.
+    clock.advance(by: .seconds(300))
+    try await Self.waitForWatchdog(clock)
+
+    // A route starts: the stream becomes unfiltered. The last fix is 300 s old but the GPS is not stale.
+    positioning.currentDistanceFilter = .unfiltered
+    clock.advance(by: .seconds(1))
+    try await Self.waitForWatchdog(clock)
+    #expect(service.state?.gpsState == .active)
+
+    clock.advance(by: .seconds(13))
+    try await Self.waitForWatchdog(clock)
+    #expect(service.state?.gpsState == .active)
+
+    // 15 s after the switch with no fix: the stream is declared stale.
+    clock.advance(by: .seconds(2))
+    try await waitFor { service.state?.gpsState == .stale }
+
+    service.stop()
+  }
+
+  @Test("A fresh fix inside the grace window postpones .stale")
+  @MainActor
+  func testFreshFixInsideGraceWindowCancelsStale() async throws {
+    let positioning = MockPositioningService()
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    positioning.currentDistanceFilter = .unfiltered
+    clock.advance(by: .seconds(1))
+    try await Self.waitForWatchdog(clock)
+
+    clock.advance(by: .seconds(10))
+    try await Self.waitForWatchdog(clock)
+    positioning.continuation.yield(.active(Self.makeFix(speed: 3.0)))
+    try await waitFor { service.state?.smoothedSOG?.value == 3.0 }
+    try await Self.waitForWatchdog(clock)
+
+    // 14 s after the fresh fix: not stale (it would have been, 25 s after the switch, without the fix).
+    clock.advance(by: .seconds(1))
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(13))
+    do {
+      try await waitFor(timeout: .milliseconds(50)) { service.state?.gpsState == .stale }
+    } catch {
+      // Expected: not stale yet.
+    }
+    #expect(service.state?.gpsState == .active)
+
+    service.stop()
+  }
+
+  @Test("Going back to a distance filter resets the unfiltered grace window")
+  @MainActor
+  func testReturningToDistanceFilterResetsUnfilteredSince() async throws {
+    let positioning = MockPositioningService()
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    // Unfiltered for a short while, then back to a distance filter.
+    positioning.currentDistanceFilter = .unfiltered
+    clock.advance(by: .seconds(1))
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(5))
+    try await Self.waitForWatchdog(clock)
+    positioning.currentDistanceFilter = .distance(Measurement(value: 10, unit: .meters))
+    clock.advance(by: .seconds(1))
+    try await Self.waitForWatchdog(clock)
+
+    // Much later, unfiltered again: the window restarts from now, not from the first switch.
+    clock.advance(by: .seconds(100))
+    try await Self.waitForWatchdog(clock)
+    positioning.currentDistanceFilter = .unfiltered
+    clock.advance(by: .seconds(1))
+    try await Self.waitForWatchdog(clock)
+    clock.advance(by: .seconds(10))
+    try await Self.waitForWatchdog(clock)
+    #expect(service.state?.gpsState == .active)
+
+    clock.advance(by: .seconds(5))
+    try await waitFor { service.state?.gpsState == .stale }
+
+    service.stop()
+  }
+
+  @Test("A stale GPS never lets the route arrive: silence on an unfiltered stream through ActiveRouteEvaluator")
+  @MainActor
+  func testSilenceStaleBlocksArrivalThroughEvaluator() async throws {
+    let positioning = MockPositioningService()
+    positioning.currentDistanceFilter = .unfiltered
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    // The last fix before the freeze is inside the arrival radius (~55 m from the waypoint, radius 0.1 nm).
+    let destination = CLLocationCoordinate2D(latitude: 45.0005, longitude: 45)
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    let liveMetrics = ActiveRouteEvaluator.evaluate(destination: destination, origin: nil, state: service.state)
+    let liveRange = try #require(liveMetrics.rangeToWaypoint)
+    // Control: on the live state this position would be an arrival.
+    #expect(ActiveRouteEvaluator.hasArrived(range: liveRange, state: service.state, arrivalRadius: ActiveRouteEvaluator.defaultArrivalRadius))
+
+    clock.advance(by: .seconds(16))
+    try await waitFor { service.state?.gpsState == .stale }
+
+    // The frozen position is still inside the radius, but it must neither be shown as live nor trigger arrival.
+    #expect(ActiveRouteEvaluator.evaluate(destination: destination, origin: nil, state: service.state) == .empty)
+    #expect(!ActiveRouteEvaluator.hasArrived(range: liveRange, state: service.state, arrivalRadius: ActiveRouteEvaluator.defaultArrivalRadius))
+
+    service.stop()
+  }
+
+  @Test("Stopping the service cancels the watchdog")
+  @MainActor
+  func testStopCancelsWatchdog() async throws {
+    let positioning = MockPositioningService()
+    positioning.currentDistanceFilter = .unfiltered
+    let clock = MockClock()
+    let service = Self.makeService(positioning, clock)
+    service.start()
+
+    positioning.continuation.yield(.active(Self.makeFix()))
+    try await waitFor { service.state?.gpsState == .active }
+    try await Self.waitForWatchdog(clock)
+
+    service.stop()
+    try await waitFor { clock.sleeperCount == 0 }
+
+    clock.advance(by: .seconds(60))
+    #expect(service.state?.gpsState == .active)
+  }
+
+  @Test("Heartbeat request is forwarded to and released from the positioning service per owner")
+  @MainActor
+  func testHeartbeatRequestForwarding() async throws {
+    let positioning = MockPositioningService()
+    let service = Self.makeService(positioning, MockClock())
+
+    service.setHeartbeatRequested(true, for: "ActiveRoute")
+    service.setHeartbeatRequested(true, for: "ActiveGoTo")
+    #expect(positioning.requestedFilters["ActiveRoute"] == .unfiltered)
+    #expect(positioning.requestedFilters["ActiveGoTo"] == .unfiltered)
+
+    service.setHeartbeatRequested(false, for: "ActiveRoute")
+    #expect(positioning.requestedFilters["ActiveRoute"] == nil)
+    #expect(positioning.requestedFilters["ActiveGoTo"] == .unfiltered)
+  }
+
+  private enum StubError: Error { case lost }
 }

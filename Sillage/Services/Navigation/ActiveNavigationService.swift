@@ -39,7 +39,9 @@ public final class ActiveNavigationService {
 
   // MARK: - Observable Domain State
 
-  public private(set) var activeLeg: ActiveNavigationLeg?
+  public private(set) var activeLeg: ActiveNavigationLeg? {
+    didSet { updatePositioningHeartbeat() }
+  }
 
   /// Set by `ActiveRouteService`. Only one navigation can be active, and a Go To must never silently replace the route
   /// the boat is sailing (a stray tap on a buoy would drop it), so starting one is refused until the route is stopped.
@@ -81,6 +83,11 @@ public final class ActiveNavigationService {
   @ObservationIgnored private let currentInstrumentStateProvider: @MainActor () -> InstrumentState?
   @ObservationIgnored private let observeInstrumentStateProvider: @MainActor () -> AsyncStream<InstrumentState>
   @ObservationIgnored private let dateProvider: @Sendable () -> Date
+  /// Asks for (or releases) an unfiltered positioning stream while a Go To leg is active.
+  /// Why: BTW/RNG must never rely on a frozen position, and the stale-GPS watchdog is only reliable on an
+  /// unfiltered stream (a stationary vessel is otherwise silent under a distance filter).
+  @ObservationIgnored private let setPositioningHeartbeat: @MainActor (Bool) -> Void
+  @ObservationIgnored private var isPositioningHeartbeatRequested = false
 
   @ObservationIgnored private var activationContinuations: [UUID: AsyncStream<Waypoint>.Continuation] = [:]
   @ObservationIgnored private var databaseObservationTask: TaskCancellable?
@@ -97,8 +104,10 @@ public final class ActiveNavigationService {
     databaseManager: DatabaseManager,
     currentInstrumentState: @escaping @MainActor () -> InstrumentState?,
     observeInstrumentState: @escaping @MainActor () -> AsyncStream<InstrumentState>,
+    setPositioningHeartbeat: @escaping @MainActor (Bool) -> Void = { _ in },
     dateProvider: @escaping @Sendable () -> Date = { Date() }
   ) {
+    self.setPositioningHeartbeat = setPositioningHeartbeat
     self.databaseManager = databaseManager
     self.currentInstrumentStateProvider = currentInstrumentState
     self.observeInstrumentStateProvider = observeInstrumentState
@@ -121,6 +130,9 @@ public final class ActiveNavigationService {
           return AsyncStream { $0.finish() }
         }
         return instrumentDampingService.observeState()
+      },
+      setPositioningHeartbeat: { [weak instrumentDampingService] requested in
+        instrumentDampingService?.setHeartbeatRequested(requested, for: "ActiveGoTo")
       },
       dateProvider: dateProvider
     )
@@ -159,7 +171,18 @@ public final class ActiveNavigationService {
     startInstrumentObservation()
   }
 
+  private func updatePositioningHeartbeat() {
+    let needed = activeLeg != nil
+    guard needed != isPositioningHeartbeatRequested else { return }
+    isPositioningHeartbeatRequested = needed
+    setPositioningHeartbeat(needed)
+  }
+
   public func stop() {
+    if isPositioningHeartbeatRequested {
+      isPositioningHeartbeatRequested = false
+      setPositioningHeartbeat(false)
+    }
     databaseObservationTask?.cancel()
     databaseObservationTask = nil
     instrumentObservationTask?.cancel()
